@@ -663,8 +663,8 @@ export function SmcChartOverlay({
   const plotWidth = Math.max(120, chartRight - chartLeft);
   const plotHeight = Math.max(100, chartBottom - chartTop);
   // Dedicated Right-Margin Annotation Gutter (zero candlesticks drawn in candlePlotRight..chartRight)
-  const zoneGutterWidth = isMobile ? Math.min(106, Math.round(plotWidth * 0.35)) : Math.min(176, Math.round(plotWidth * 0.25));
-  const candlePlotWidth = Math.max(isMobile ? 132 : 240, plotWidth - zoneGutterWidth);
+  const zoneGutterWidth = isMobile ? Math.min(116, Math.round(plotWidth * 0.37)) : Math.min(206, Math.round(plotWidth * 0.29));
+  const candlePlotWidth = Math.max(isMobile ? 128 : 240, plotWidth - zoneGutterWidth);
   const candlePlotRight = chartLeft + candlePlotWidth;
 
   const showSlLevel = isTradeActive || s2Pass;
@@ -700,6 +700,7 @@ export function SmcChartOverlay({
 
   const priceRange = Math.max(scaleRef * 1e-6, maxPrice - minPrice);
 
+  const rawGetY = (priceVal: number) => chartBottom - ((priceVal - minPrice) / priceRange) * plotHeight;
   const getY = (priceVal: number) => {
     const clamped = Math.max(minPrice, Math.min(maxPrice, priceVal));
     return chartBottom - ((clamped - minPrice) / priceRange) * plotHeight;
@@ -813,31 +814,40 @@ export function SmcChartOverlay({
       return Math.max(0, Math.min(candles.length - 2, candleMilestones.choch));
     };
 
-    const maxBadgeW = Math.max(104, plotWidth - (isMobile ? 12 : 90));
-    const badgeH = isMobile ? 15 : 17;
+    const zonePillX = candlePlotRight + 4;
+    const zonePillW = isMobile ? Math.max(60, Math.round(zoneGutterWidth * 0.58)) : Math.max(96, Math.round(zoneGutterWidth * 0.57));
+    const badgeH = isMobile ? 13 : 15;
+
+    const computeExactRect = (zLow: number, zHigh: number) => {
+      const cTop = Math.max(chartTop, Math.min(chartBottom, rawGetY(zHigh)));
+      const cBot = Math.max(chartTop, Math.min(chartBottom, rawGetY(zLow)));
+      const span = Math.max(0, cBot - cTop);
+      const midY = (cTop + cBot) / 2;
+      const boxHeight = Math.max(2, span);
+      const topY = span < 2 ? Math.max(chartTop, Math.min(chartBottom - 2, midY - 1)) : cTop;
+      return { topY, botY: topY + boxHeight, midY, boxHeight };
+    };
 
     if (fvgBounds && fvgBounds.high > fvgBounds.low) {
       const originIdx = findOrigin(fvgBounds.low, fvgBounds.high, "FVG");
       const originX = chartLeft + (originIdx + 0.5) * candleSpacing;
-      const topY = getY(fvgBounds.high);
-      const botY = getY(fvgBounds.low);
-      const boxHeight = Math.max(10, Math.abs(botY - topY));
-      const title = isMobile ? (s5Pass ? "S5 FVG" : "FVG") : s5Pass ? "STEP 5 RETEST FVG" : s4Pass ? "S4 DISPLACEMENT FVG" : "FVG";
+      const rect = computeExactRect(fvgBounds.low, fvgBounds.high);
+      const title = isMobile ? (s5Pass ? "S5 FVG" : "FVG") : s5Pass ? "S5 RETEST FVG" : s4Pass ? "S4 FVG" : "FVG";
       const sub = `${fmtP(fvgBounds.low)}-${fmtP(fvgBounds.high)}`;
-      const pillW = Math.max(72, zoneGutterWidth - 10);
       list.push({
         id: "fvg-primary",
         low: fvgBounds.low,
         high: fvgBounds.high,
         originIdx,
         originX,
-        topY,
-        botY,
-        boxHeight,
+        topY: rect.topY,
+        botY: rect.botY,
+        midY: rect.midY,
+        boxHeight: rect.boxHeight,
         boxWidth: Math.max(candleSpacing * 2, candlePlotRight - originX),
-        badgeX: candlePlotRight + 5,
-        badgeY: Math.min(chartBottom - 20, Math.max(chartTop + 6, (topY + botY) / 2 - badgeH / 2)),
-        badgeWidth: pillW,
+        badgeX: zonePillX,
+        badgeY: Math.min(chartBottom - badgeH - 2, Math.max(chartTop + 2, rect.midY - badgeH / 2)),
+        badgeWidth: zonePillW,
         badgeHeight: badgeH,
         badgeBg: s5Pass ? "#064e3b" : s4Pass ? "#134e4a" : "#0b1120",
         badgeStroke: s5Pass ? "#10b981" : s4Pass ? "#14b8a6" : isBullishSetup ? "#10b981" : "#f43f5e",
@@ -850,6 +860,7 @@ export function SmcChartOverlay({
         badgeTitle: title,
         badgeSub: sub,
         isPrimaryFvg: true,
+        typeKey: "FVG",
       });
     }
 
@@ -864,9 +875,7 @@ export function SmcChartOverlay({
 
       const originIdx = findOrigin(z.low, z.high, z.type);
       const originX = chartLeft + (originIdx + 0.5) * candleSpacing;
-      const topY = getY(z.high);
-      const botY = getY(z.low);
-      const boxHeight = Math.max(9, Math.abs(botY - topY));
+      const rect = computeExactRect(z.low, z.high);
 
       let boxFill = "rgba(6, 182, 212, 0.10)";
       let boxStroke = "#06b6d4";
@@ -905,7 +914,6 @@ export function SmcChartOverlay({
         : z.isBullish ? "BULL FVG" : "BEAR FVG";
 
       const subStr = `${fmtP(z.low)}-${fmtP(z.high)}`;
-      const pillW = Math.max(72, zoneGutterWidth - 10);
 
       list.push({
         id: `pz-${idx}`,
@@ -913,13 +921,14 @@ export function SmcChartOverlay({
         high: z.high,
         originIdx,
         originX,
-        topY,
-        botY,
-        boxHeight,
+        topY: rect.topY,
+        botY: rect.botY,
+        midY: rect.midY,
+        boxHeight: rect.boxHeight,
         boxWidth: Math.max(candleSpacing * 2, candlePlotRight - originX),
-        badgeX: candlePlotRight + 5,
-        badgeY: Math.min(chartBottom - 20, Math.max(chartTop + 6, (topY + botY) / 2 - badgeH / 2)),
-        badgeWidth: pillW,
+        badgeX: zonePillX,
+        badgeY: Math.min(chartBottom - badgeH - 2, Math.max(chartTop + 2, rect.midY - badgeH / 2)),
+        badgeWidth: zonePillW,
         badgeHeight: badgeH,
         badgeBg,
         badgeStroke,
@@ -931,135 +940,101 @@ export function SmcChartOverlay({
         badgeTitle: shortName,
         badgeSub: subStr,
         isPrimaryFvg: false,
+        typeKey: isIFVG ? "IFVG" : isBreaker ? "BREAKER" : isOB ? "OB" : "FVG",
       });
     });
 
-    // Deduplicate heavily overlapping bands (>55% Y-overlap) and keep clean top zones closest to livePrice
-    const zoneCullPad = Math.max(priceRange * 0.3, scaleRef * 0.005);
-    const inView = list.filter((z) => !(z.low > maxPrice + zoneCullPad || z.high < minPrice - zoneCullPad));
+    // Strictly include ONLY zones intersecting visible [minPrice, maxPrice] — never clamp out-of-range iFVG/zones onto chart edge!
+    const inView = list.filter((z) => z.high > minPrice && z.low < maxPrice);
     inView.sort((a, b) => {
       if (a.isPrimaryFvg !== b.isPrimaryFvg) return a.isPrimaryFvg ? -1 : 1;
+      const prio = (k: string) => (k === "IFVG" ? 3 : k === "FVG" ? 2 : k === "BREAKER" ? 1 : 0);
+      if (prio(a.typeKey) !== prio(b.typeKey)) return prio(b.typeKey) - prio(a.typeKey);
       const da = Math.abs((a.low + a.high) / 2 - (livePrice || scaleRef));
       const db = Math.abs((b.low + b.high) / 2 - (livePrice || scaleRef));
       return da - db;
     });
     const deduped: typeof list = [];
-    const maxZones = isMobile ? 3 : 4;
+    const maxZones = isMobile ? 4 : 6;
     for (const z of inView) {
       if (deduped.length >= maxZones) break;
-      const zTop = Math.min(z.topY, z.botY);
-      const zBot = Math.max(z.topY, z.botY);
-      const zSpan = Math.max(4, zBot - zTop);
       const overlapsExisting = deduped.some((k) => {
-        const kTop = Math.min(k.topY, k.botY);
-        const kBot = Math.max(k.topY, k.botY);
-        const inter = Math.max(0, Math.min(zBot, kBot) - Math.max(zTop, kTop));
-        const minSpan = Math.max(4, Math.min(zSpan, kBot - kTop));
-        return inter / minSpan > 0.58;
+        const inter = Math.max(0, Math.min(z.botY, k.botY) - Math.max(z.topY, k.topY));
+        const minSpan = Math.max(2, Math.min(z.boxHeight, k.boxHeight));
+        return inter / minSpan > 0.65;
       });
       if (!overlapsExisting) deduped.push(z);
     }
     return deduped;
-  }, [candles, candleMilestones, fvgBounds, parsedActiveZones, chartLeft, candlePlotRight, zoneGutterWidth, chartTop, chartBottom, candleSpacing, isMobile, isBullishSetup, s4Pass, s5Pass, dupTol, digits, minPrice, maxPrice, priceRange, scaleRef, livePrice]);
+  }, [candles, candleMilestones, fvgBounds, parsedActiveZones, chartLeft, candlePlotRight, zoneGutterWidth, chartTop, chartBottom, candleSpacing, isMobile, isBullishSetup, s4Pass, s5Pass, dupTol, digits, minPrice, maxPrice, priceRange, plotHeight, scaleRef, livePrice]);
 
-  // Unified Right-Gutter Vertical Anti-Collision Solver (Zones + Fib OTE pills never touch candles or each other)
+  // Exact-Y Dual-Track Right Gutter (ZERO fake Y displacement: every Zone Pill & Fib Tag sits at its TRUE price coordinate!)
   const gutterAnnotations = useMemo(() => {
-    const pillH = isMobile ? 14 : 16;
-    const minGap = pillH + 3;
-    const pillX = candlePlotRight + 5;
-    const pillW = Math.max(68, zoneGutterWidth - 10);
-    const maxSlots = Math.max(2, Math.floor((chartBottom - chartTop - 10) / minGap));
+    const pillH = isMobile ? 13 : 15;
+    const minZoneGap = pillH + 2;
+    const zonePillX = candlePlotRight + 4;
+    const zonePillW = isMobile ? Math.max(60, Math.round(zoneGutterWidth * 0.58)) : Math.max(96, Math.round(zoneGutterWidth * 0.57));
+    const fibPillX = zonePillX + zonePillW + 4;
+    const fibPillW = Math.max(36, chartRight - fibPillX - 3);
+    const fibH = isMobile ? 12 : 13;
 
-    interface GutterItem {
+    interface ExactZonePill {
       id: string;
-      targetY: number;
-      solvedY: number;
+      exactY: number;
       bg: string;
       stroke: string;
       textCol: string;
       text: string;
-      priority: number;
+      zoneRef: (typeof renderedSmcZones)[0];
     }
 
-    const items: GutterItem[] = [];
+    const zonePills: ExactZonePill[] = [];
     for (const z of renderedSmcZones) {
-      const midY = Math.max(chartTop + 6, Math.min(chartBottom - 6, (z.topY + z.botY) / 2));
-      items.push({
+      const exactY = z.midY;
+      if (exactY < chartTop + pillH / 2 + 1 || exactY > chartBottom - pillH / 2 - 1) continue;
+      // Keep ONLY highest-priority pill inside each Y band — never push a price pill to a wrong price coordinate!
+      if (zonePills.some((p) => Math.abs(p.exactY - exactY) < minZoneGap)) continue;
+      zonePills.push({
         id: `gz-${z.id}`,
-        targetY: midY,
-        solvedY: midY,
+        exactY,
         bg: z.badgeBg,
         stroke: z.badgeStroke,
         textCol: z.isPrimaryFvg ? "#ffffff" : z.badgeTextColor,
         text: isMobile ? `${z.badgeTitle} ${fmtP((z.low + z.high) / 2)}` : `${z.badgeTitle} ${z.badgeSub}`,
-        priority: z.isPrimaryFvg ? 100 : z.badgeTitle.includes("FVG") ? 88 : z.badgeTitle.includes("BREAKER") ? 82 : 76,
+        zoneRef: z,
       });
     }
 
+    interface ExactFibPill {
+      id: string;
+      exactY: number;
+      col: string;
+      text: string;
+    }
+    const fibPills: ExactFibPill[] = [];
     if (fibOverlay) {
       const fibDefs = [
-        { key: "702", label: "70.2% OTE", p: fibOverlay.p702, col: "#f59e0b", prio: 94 },
-        { key: "50", label: isMobile ? "50% EQ" : "50.0% EQ", p: fibOverlay.p50, col: "#c084fc", prio: 92 },
-        { key: "618", label: "61.8%", p: fibOverlay.p618, col: "#a855f7", prio: 68 },
-        { key: "786", label: "78.6%", p: fibOverlay.p786, col: "#a855f7", prio: 64 },
+        { key: "702", short: "70.2%", full: "70.2%", p: fibOverlay.p702, col: "#f59e0b" },
+        { key: "50", short: "50%", full: "50% EQ", p: fibOverlay.p50, col: "#c084fc" },
+        { key: "618", short: "61.8%", full: "61.8%", p: fibOverlay.p618, col: "#a855f7" },
+        { key: "786", short: "78.6%", full: "78.6%", p: fibOverlay.p786, col: "#a855f7" },
       ];
       for (const f of fibDefs) {
-        const ly = getY(f.p);
-        if (ly < chartTop + 8 || ly > chartBottom - 8) continue;
-        items.push({
+        if (f.p <= minPrice || f.p >= maxPrice) continue;
+        const exactY = rawGetY(f.p);
+        if (exactY < chartTop + fibH / 2 + 1 || exactY > chartBottom - fibH / 2 - 1) continue;
+        if (fibPills.some((p) => Math.abs(p.exactY - exactY) < fibH + 2)) continue;
+        fibPills.push({
           id: `gf-${f.key}`,
-          targetY: ly,
-          solvedY: ly,
-          bg: "#090d16",
-          stroke: f.col,
-          textCol: f.col,
-          text: `${f.label} $${fmtP(f.p)}`,
-          priority: f.prio,
+          exactY,
+          col: f.col,
+          text: isMobile ? f.short : `${f.full} ${fmtP(f.p)}`,
         });
       }
     }
 
-    items.sort((a, b) => b.priority - a.priority);
-    const selected = items.slice(0, maxSlots);
-    selected.sort((a, b) => a.targetY - b.targetY);
-
-    const minY = chartTop + 4 + pillH / 2;
-    const maxY = chartBottom - 4 - pillH / 2;
-    for (let iter = 0; iter < 16; iter++) {
-      for (let i = 1; i < selected.length; i++) {
-        const prev = selected[i - 1]!;
-        const curr = selected[i]!;
-        if (curr.solvedY - prev.solvedY < minGap) {
-          const ov = minGap - (curr.solvedY - prev.solvedY);
-          prev.solvedY -= ov * 0.5;
-          curr.solvedY += ov * 0.5;
-        }
-      }
-      for (let i = selected.length - 2; i >= 0; i--) {
-        const curr = selected[i]!;
-        const next = selected[i + 1]!;
-        if (next.solvedY - curr.solvedY < minGap) {
-          const ov = minGap - (next.solvedY - curr.solvedY);
-          curr.solvedY -= ov * 0.5;
-          next.solvedY += ov * 0.5;
-        }
-      }
-    }
-    for (let i = 1; i < selected.length; i++) {
-      if (selected[i]!.solvedY < selected[i - 1]!.solvedY + minGap) {
-        selected[i]!.solvedY = selected[i - 1]!.solvedY + minGap;
-      }
-    }
-    if (selected.length > 0 && selected[selected.length - 1]!.solvedY > maxY) {
-      const ov = selected[selected.length - 1]!.solvedY - maxY;
-      selected.forEach((s) => (s.solvedY -= ov));
-    }
-    if (selected.length > 0 && selected[0]!.solvedY < minY) {
-      const un = minY - selected[0]!.solvedY;
-      selected.forEach((s) => (s.solvedY += un));
-    }
-    return { items: selected, pillX, pillW, pillH };
-  }, [renderedSmcZones, fibOverlay, candlePlotRight, zoneGutterWidth, chartTop, chartBottom, isMobile, digits, scaleRef, minPrice, priceRange, plotHeight]);
+    return { zonePills, fibPills, zonePillX, zonePillW, pillH, fibPillX, fibPillW, fibH };
+  }, [renderedSmcZones, fibOverlay, candlePlotRight, zoneGutterWidth, chartRight, chartTop, chartBottom, isMobile, digits, minPrice, maxPrice, priceRange, plotHeight]);
 
   const tagHeight = isMobile ? 15 : 18;
   const minTagGap = tagHeight + 2;
@@ -1221,6 +1196,23 @@ export function SmcChartOverlay({
     if (!mousePos || mousePos.y < chartTop || mousePos.y > chartBottom) return null;
     return minPrice + ((chartBottom - mousePos.y) / plotHeight) * priceRange;
   }, [mousePos, minPrice, priceRange, plotHeight, chartTop, chartBottom]);
+
+  const hoveredZone = useMemo(() => {
+    if (!mousePos || mousePos.y < chartTop || mousePos.y > chartBottom || mousePos.x < chartLeft || mousePos.x > chartRight) {
+      return null;
+    }
+    const matches = renderedSmcZones.filter((z) => {
+      const inBox = mousePos.x >= z.originX && mousePos.x <= candlePlotRight && mousePos.y >= z.topY - 2 && mousePos.y <= z.botY + 2;
+      const inPill =
+        mousePos.x >= gutterAnnotations.zonePillX &&
+        mousePos.x <= gutterAnnotations.zonePillX + gutterAnnotations.zonePillW &&
+        Math.abs(mousePos.y - z.midY) <= gutterAnnotations.pillH / 2 + 2;
+      return inBox || inPill;
+    });
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => a.boxHeight - b.boxHeight);
+    return matches[0]!;
+  }, [mousePos, renderedSmcZones, gutterAnnotations, chartLeft, chartRight, candlePlotRight, chartTop, chartBottom]);
 
   const updatePointerAtClient = (clientX: number, clientY: number, svgEl: SVGSVGElement) => {
     const rect = svgEl.getBoundingClientRect();
@@ -1705,9 +1697,10 @@ export function SmcChartOverlay({
                             opacity="0.45"
                           />
                           {fibLevelsList.map((lvl) => {
-                            const ly = getY(lvl.p);
+                            if (lvl.p <= minPrice || lvl.p >= maxPrice) return null;
+                            const ly = rawGetY(lvl.p);
                             if (ly < chartTop + 4 || ly > chartBottom - 4) return null;
-                            return <line key={lvl.r} x1={fibX1} y1={ly} x2={candlePlotRight} y2={ly} stroke={lvl.col} strokeWidth="0.9" strokeDasharray={lvl.dash} opacity="0.5" />;
+                            return <line key={lvl.r} x1={fibX1} y1={ly} x2={gutterAnnotations.fibPillX} y2={ly} stroke={lvl.col} strokeWidth="0.9" strokeDasharray={lvl.dash} opacity="0.5" />;
                           })}
                         </g>
                       );
@@ -1716,8 +1709,7 @@ export function SmcChartOverlay({
                     {renderedSmcZones.map((zone) => {
                       const originCandle = candles[zone.originIdx];
                       const candleCenterY = originCandle ? getY((originCandle.open + originCandle.close) / 2) : zone.topY;
-                      const zoneCullPad = Math.max(priceRange * 0.3, scaleRef * 0.005);
-                      if (zone.low > maxPrice + zoneCullPad || zone.high < minPrice - zoneCullPad) return null;
+                      const isHov = hoveredZone?.id === zone.id;
                       return (
                         <g key={`bg-${zone.id}`} pointerEvents="none">
                           <rect
@@ -1727,11 +1719,11 @@ export function SmcChartOverlay({
                             height={zone.boxHeight}
                             fill={zone.boxFill}
                             stroke={zone.boxStroke}
-                            strokeWidth={zone.strokeWidth}
+                            strokeWidth={isHov ? zone.strokeWidth + 0.9 : zone.strokeWidth}
                             strokeDasharray={zone.strokeDash}
-                            opacity={zone.isPrimaryFvg && s5Pass ? 0.94 : 0.76}
+                            opacity={isHov ? 1 : zone.isPrimaryFvg && s5Pass ? 0.94 : 0.78}
                             filter={zone.glowFilter}
-                            rx="2"
+                            rx="1.5"
                           />
                           <line
                             x1={zone.originX}
@@ -1888,36 +1880,68 @@ export function SmcChartOverlay({
                       );
                     })}
 
-                    {/* ══ LAYER 3 (CLEAN RIGHT-GUTTER RAIL & COMPACT STRUCTURAL MARKERS — ZERO CANDLE OBSTRUCTION) ══ */}
+                    {/* ══ LAYER 3 (EXACT-Y DUAL-TRACK RIGHT GUTTER — ZERO VERTICAL DRIFT ON HOVER) ══ */}
                     <line x1={candlePlotRight} y1={chartTop} x2={candlePlotRight} y2={chartBottom} stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" opacity="0.7" />
                     <g pointerEvents="none">
-                      {gutterAnnotations.items.map((item) => (
+                      {gutterAnnotations.zonePills.map((item) => {
+                        const isHov = hoveredZone?.id === item.zoneRef.id;
+                        return (
+                          <g key={item.id}>
+                            <line
+                              x1={candlePlotRight}
+                              y1={item.exactY}
+                              x2={gutterAnnotations.zonePillX}
+                              y2={item.exactY}
+                              stroke={item.stroke}
+                              strokeWidth={isHov ? "1.5" : "1"}
+                              strokeDasharray="2 2"
+                              opacity={isHov ? 1 : 0.75}
+                            />
+                            <rect
+                              x={gutterAnnotations.zonePillX}
+                              y={item.exactY - gutterAnnotations.pillH / 2}
+                              width={gutterAnnotations.zonePillW}
+                              height={gutterAnnotations.pillH}
+                              rx="3"
+                              fill={item.bg}
+                              fillOpacity={0.96}
+                              stroke={item.stroke}
+                              strokeWidth={isHov ? "1.6" : "1"}
+                            />
+                            <text
+                              x={gutterAnnotations.zonePillX + gutterAnnotations.zonePillW / 2}
+                              y={item.exactY + (isMobile ? 2.6 : 3.2)}
+                              fill={item.textCol}
+                              fontSize={isMobile ? "6.6" : "7.8"}
+                              fontFamily="monospace"
+                              fontWeight="900"
+                              textAnchor="middle"
+                            >
+                              {item.text}
+                            </text>
+                          </g>
+                        );
+                      })}
+                      {gutterAnnotations.fibPills.map((item) => (
                         <g key={item.id}>
-                          <path
-                            d={`M ${candlePlotRight} ${item.targetY} L ${gutterAnnotations.pillX} ${item.solvedY}`}
-                            stroke={item.stroke}
-                            strokeWidth="1"
-                            strokeDasharray="2 2"
-                            opacity="0.75"
-                          />
                           <rect
-                            x={gutterAnnotations.pillX}
-                            y={item.solvedY - gutterAnnotations.pillH / 2}
-                            width={gutterAnnotations.pillW}
-                            height={gutterAnnotations.pillH}
-                            rx="3.5"
-                            fill={item.bg}
-                            fillOpacity={0.96}
-                            stroke={item.stroke}
-                            strokeWidth="1"
+                            x={gutterAnnotations.fibPillX}
+                            y={item.exactY - gutterAnnotations.fibH / 2}
+                            width={gutterAnnotations.fibPillW}
+                            height={gutterAnnotations.fibH}
+                            rx="2.5"
+                            fill="#090d16"
+                            fillOpacity={0.95}
+                            stroke={item.col}
+                            strokeWidth="0.85"
                           />
                           <text
-                            x={gutterAnnotations.pillX + gutterAnnotations.pillW / 2}
-                            y={item.solvedY + (isMobile ? 2.8 : 3.4)}
-                            fill={item.textCol}
-                            fontSize={isMobile ? "6.8" : "8.1"}
+                            x={gutterAnnotations.fibPillX + gutterAnnotations.fibPillW / 2}
+                            y={item.exactY + (isMobile ? 2.5 : 3.0)}
+                            fill={item.col}
+                            fontSize={isMobile ? "6.3" : "7.2"}
                             fontFamily="monospace"
-                            fontWeight="900"
+                            fontWeight="800"
                             textAnchor="middle"
                           >
                             {item.text}
@@ -2057,13 +2081,22 @@ export function SmcChartOverlay({
                     )}
                   </svg>
 
-                  {hoveredCandle && (
-                    <div className="absolute top-2 left-3 bg-[#0d121f]/95 border border-zinc-700 px-3 py-1.5 rounded-lg text-[10px] sm:text-xs font-mono text-zinc-100 shadow-2xl pointer-events-none flex flex-wrap gap-3">
-                      <span>Time: <strong>{hoveredCandle.time} PKT</strong></span>
-                      <span>O: <strong className={hoveredCandle.isBullish ? "text-emerald-400" : "text-rose-400"}>${formatCryptoPrice(hoveredCandle.open)}</strong></span>
-                      <span>H: <strong>${formatCryptoPrice(hoveredCandle.high)}</strong></span>
-                      <span>L: <strong>${formatCryptoPrice(hoveredCandle.low)}</strong></span>
-                      <span>C: <strong className={hoveredCandle.isBullish ? "text-emerald-400" : "text-rose-400"}>${formatCryptoPrice(hoveredCandle.close)}</strong></span>
+                  {(hoveredCandle || hoveredZone) && (
+                    <div className="absolute top-2 left-3 bg-[#0d121f]/95 border border-zinc-700 px-3 py-1.5 rounded-lg text-[10px] sm:text-xs font-mono text-zinc-100 shadow-2xl pointer-events-none flex flex-wrap items-center gap-3">
+                      {hoveredCandle && (
+                        <>
+                          <span>Time: <strong>{hoveredCandle.time} PKT</strong></span>
+                          <span>O: <strong className={hoveredCandle.isBullish ? "text-emerald-400" : "text-rose-400"}>${formatCryptoPrice(hoveredCandle.open)}</strong></span>
+                          <span>H: <strong>${formatCryptoPrice(hoveredCandle.high)}</strong></span>
+                          <span>L: <strong>${formatCryptoPrice(hoveredCandle.low)}</strong></span>
+                          <span>C: <strong className={hoveredCandle.isBullish ? "text-emerald-400" : "text-rose-400"}>${formatCryptoPrice(hoveredCandle.close)}</strong></span>
+                        </>
+                      )}
+                      {hoveredZone && (
+                        <span className="text-cyan-300 font-bold">
+                          Zone: <strong>{hoveredZone.badgeTitle}</strong> (${hoveredZone.badgeSub})
+                        </span>
+                      )}
                     </div>
                   )}
                 </>
