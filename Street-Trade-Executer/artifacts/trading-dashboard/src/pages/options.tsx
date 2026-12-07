@@ -88,6 +88,41 @@ interface CoinOptionsAdvisory {
   suggestedContract: OptionContractPick | null;
 }
 
+interface OptionsPaperSignalRecord {
+  id: number;
+  symbol: string;
+  direction: "UP" | "DOWN";
+  setupType: string;
+  confidence: number;
+  horizonMinutes: number;
+  signalBarTimeMs: number;
+  signalBarIso: string;
+  expiryTimeMs: number;
+  expiryIso: string;
+  entryPrice: number;
+  exitPrice: number | null;
+  targetPrice: number;
+  invalidationPrice: number;
+  contractSymbol: string | null;
+  movePct: number | null;
+  eventUnitPnl: number | null;
+  status: "PENDING" | "WIN" | "LOSS";
+  remainingSeconds: number;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+interface OptionsPaperSummary {
+  totalTracked: number;
+  resolvedCount: number;
+  wins: number;
+  losses: number;
+  pendingCount: number;
+  winRatePct: number;
+  eventNetUnits: number;
+  avgMovePct: number;
+}
+
 interface OptionsSignalsResponse {
   updatedAt: string;
   next15mCloseMs: number;
@@ -99,6 +134,9 @@ interface OptionsSignalsResponse {
   btcRegime: { trend: "UP" | "DOWN" | "MIXED"; btcPrice: number; label: string };
   bestSetup: CoinOptionsAdvisory | null;
   summary: { totalCoins: number; upCount: number; downCount: number; watchCount: number; waitCount: number };
+  paperSummary?: OptionsPaperSummary;
+  paperHistory?: OptionsPaperSignalRecord[];
+  latestPaperBySymbol?: Record<string, OptionsPaperSignalRecord>;
   coins: CoinOptionsAdvisory[];
 }
 
@@ -296,6 +334,18 @@ export default function OptionsPage() {
   const mins = String(Math.floor(countdownSec / 60)).padStart(2, "0");
   const secs = String(countdownSec % 60).padStart(2, "0");
   const best = signalsData?.bestSetup ?? null;
+  const paperSummary = signalsData?.paperSummary ?? {
+    totalTracked: 0,
+    resolvedCount: 0,
+    wins: 0,
+    losses: 0,
+    pendingCount: 0,
+    winRatePct: 0,
+    eventNetUnits: 0,
+    avgMovePct: 0,
+  };
+  const paperHistory = signalsData?.paperHistory ?? [];
+  const latestPaperBySymbol = signalsData?.latestPaperBySymbol ?? {};
 
   return (
     <div className="flex flex-col h-full overflow-auto bg-background p-4 sm:p-6 space-y-5">
@@ -398,13 +448,25 @@ export default function OptionsPage() {
         <Card className="bg-zinc-900/70 border-zinc-800">
           <CardContent className="p-3.5 flex items-center justify-between">
             <div>
-              <div className="text-[10px] font-mono uppercase text-zinc-400">Protected / Waiting</div>
-              <div className="text-lg font-mono font-bold mt-0.5 text-amber-300">
-                {(signalsData?.summary?.watchCount ?? 0) + (signalsData?.summary?.waitCount ?? 0)}{" "}
-                <span className="text-xs font-normal text-zinc-400">Coins ({signalsData?.summary?.watchCount ?? 0} Watch)</span>
+              <div className="text-[10px] font-mono uppercase text-zinc-400">Live Paper Win/Loss</div>
+              <div className="text-lg font-mono font-bold mt-0.5 flex items-center gap-1.5">
+                {paperSummary.resolvedCount > 0 ? (
+                  <>
+                    <span className={paperSummary.winRatePct >= 56 ? "text-emerald-400" : "text-amber-300"}>
+                      {paperSummary.winRatePct}%
+                    </span>
+                    <span className="text-xs font-normal text-zinc-400">
+                      ({paperSummary.wins}W / {paperSummary.losses}L)
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-amber-300 text-sm">
+                    {paperSummary.pendingCount > 0 ? `${paperSummary.pendingCount} Tracking Live` : "0 Triggered (Waiting ≥75%)"}
+                  </span>
+                )}
               </div>
             </div>
-            <Clock className="w-5 h-5 text-amber-400" />
+            <Award className={cn("w-5 h-5", paperSummary.resolvedCount > 0 && paperSummary.winRatePct >= 56 ? "text-emerald-400" : "text-amber-400")} />
           </CardContent>
         </Card>
       </div>
@@ -538,7 +600,8 @@ export default function OptionsPage() {
                         <TableHead className="font-mono text-[11px] text-right">PRICE</TableHead>
                         <TableHead className="font-mono text-[11px] text-center">BINANCE DIRECTION</TableHead>
                         <TableHead className="font-mono text-[11px]">BEST HORIZON / EXPIRY</TableHead>
-                        <TableHead className="font-mono text-[11px]">CONFIDENCE &amp; FLOW</TableHead>
+                        <TableHead className="font-mono text-[11px]">LIVE READINESS / FLOW</TableHead>
+                        <TableHead className="font-mono text-[11px] text-center">LATEST RESULT (PAPER)</TableHead>
                         <TableHead className="font-mono text-[11px] text-right">TARGET / CUT</TableHead>
                         <TableHead className="font-mono text-[11px]">EASY EXPLANATION</TableHead>
                       </TableRow>
@@ -548,6 +611,7 @@ export default function OptionsPage() {
                         const isSel = c.symbol === selectedSymbol;
                         const isUp = c.action === "UP";
                         const isDn = c.action === "DOWN";
+                        const lp = latestPaperBySymbol[c.symbol];
                         return (
                           <TableRow
                             key={c.symbol}
@@ -610,9 +674,11 @@ export default function OptionsPage() {
                                 </div>
                               )}
                             </TableCell>
-                            <TableCell className="font-mono text-xs min-w-[140px]">
+                            <TableCell className="font-mono text-xs min-w-[155px]">
                               <div className="flex items-center justify-between text-[11px] mb-1">
-                                <span className={c.confidence >= 75 ? "text-emerald-300 font-bold" : "text-zinc-400"}>{c.confidence}%</span>
+                                <span className={c.confidence >= 75 ? "text-emerald-300 font-bold" : "text-zinc-200 font-semibold"}>
+                                  {c.confidence}% {c.confidence >= 75 ? "✓" : "Ready"}
+                                </span>
                                 <span className={c.takerBuyPct >= 51.5 ? "text-emerald-400" : c.takerBuyPct <= 48.5 ? "text-rose-400" : "text-zinc-400"}>
                                   {c.takerBuyPct >= 50 ? `Buy ${c.takerBuyPct}%` : `Sell ${(100 - c.takerBuyPct).toFixed(1)}%`}
                                 </span>
@@ -624,6 +690,36 @@ export default function OptionsPage() {
                                   isUp ? "[&>div]:bg-emerald-500" : isDn ? "[&>div]:bg-rose-500" : "[&>div]:bg-amber-500"
                                 )}
                               />
+                            </TableCell>
+                            <TableCell className="font-mono text-[11px] text-center whitespace-nowrap">
+                              {lp ? (
+                                lp.status === "WIN" ? (
+                                  <div className="inline-flex flex-col items-center">
+                                    <Badge variant="outline" className="bg-emerald-500/20 text-emerald-300 border-emerald-500/50 text-[10px] font-bold">
+                                      ✅ WIN {lp.movePct !== null ? `(${lp.movePct > 0 ? "+" : ""}${lp.movePct.toFixed(2)}%)` : ""}
+                                    </Badge>
+                                    <span className="text-[9px] text-zinc-400 mt-0.5">{lp.direction} · {lp.horizonMinutes}m</span>
+                                  </div>
+                                ) : lp.status === "LOSS" ? (
+                                  <div className="inline-flex flex-col items-center">
+                                    <Badge variant="outline" className="bg-rose-500/20 text-rose-300 border-rose-500/50 text-[10px] font-bold">
+                                      ❌ LOSS {lp.movePct !== null ? `(${lp.movePct > 0 ? "+" : ""}${lp.movePct.toFixed(2)}%)` : ""}
+                                    </Badge>
+                                    <span className="text-[9px] text-zinc-400 mt-0.5">{lp.direction} · {lp.horizonMinutes}m</span>
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex flex-col items-center">
+                                    <Badge variant="outline" className="bg-cyan-500/20 text-cyan-300 border-cyan-500/40 text-[10px] font-bold">
+                                      ⏳ LIVE {lp.direction}
+                                    </Badge>
+                                    <span className="text-[9px] text-zinc-400 mt-0.5">
+                                      {Math.ceil(lp.remainingSeconds / 60)}m left · ${formatCryptoPrice(lp.entryPrice)}
+                                    </span>
+                                  </div>
+                                )
+                              ) : (
+                                <span className="text-[10px] text-zinc-500">— (Need ≥75%)</span>
+                              )}
                             </TableCell>
                             <TableCell className="font-mono text-[11px] text-right whitespace-nowrap">
                               <div className="text-emerald-400">TGT: ${formatCryptoPrice(c.targetPrice)}</div>
@@ -756,6 +852,120 @@ export default function OptionsPage() {
               </Card>
             </div>
           </div>
+
+          {/* Live Auto-Tracked Paper Signal Proof Ledger (WIN / LOSS Verification Before Manual Trading) */}
+          <Card className="bg-card border-border border-t-2 border-t-emerald-500/70">
+            <CardHeader className="pb-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-sm font-mono uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                  <Award className="w-4 h-4 text-emerald-400" />
+                  Live Auto-Tracked Paper Trade History (WIN / LOSS Proof)
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Jab bhi kisi asset par confidence ≥ 75% (UP / DOWN) poora hota hai, server khud paper trade log kar ke 1H / 2H expiry par real Binance price se WIN ya LOSS verify karta hai.
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                <Badge variant="outline" className="border-zinc-700 text-zinc-200">
+                  Resolved: {paperSummary.wins}W / {paperSummary.losses}L ({paperSummary.winRatePct}% WR)
+                </Badge>
+                <Badge variant="outline" className="border-cyan-500/30 text-cyan-300">
+                  Tracking: {paperSummary.pendingCount}
+                </Badge>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    paperSummary.eventNetUnits >= 0
+                      ? "border-emerald-500/40 text-emerald-300"
+                      : "border-rose-500/40 text-rose-300"
+                  )}
+                >
+                  Net Event Units (1.80x): {paperSummary.eventNetUnits > 0 ? "+" : ""}{paperSummary.eventNetUnits}u
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {paperHistory.length === 0 ? (
+                <div className="p-4 rounded border border-dashed border-zinc-800 text-xs text-zinc-400 font-mono text-center">
+                  24/7 Server Tracker ACTIVE hai — abhi tak koi coin ≥ 75% confirmed UP/DOWN signal par nahi aaya (abhi market Wait / Watch phase mein hai). Jaise hi koi coin ≥ 75% poora karay ga, us ka LIVE trade aur expiry ke baad WIN / LOSS result yahan auto appear ho ga.
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-72 overflow-y-auto border border-zinc-800 rounded">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-border">
+                        <TableHead className="font-mono text-[11px]">COIN</TableHead>
+                        <TableHead className="font-mono text-[11px]">DIRECTION</TableHead>
+                        <TableHead className="font-mono text-[11px]">HORIZON</TableHead>
+                        <TableHead className="font-mono text-[11px]">TRIGGER (PKT)</TableHead>
+                        <TableHead className="font-mono text-[11px] text-right">ENTRY → EXPIRY PRICE</TableHead>
+                        <TableHead className="font-mono text-[11px] text-right">MOVE %</TableHead>
+                        <TableHead className="font-mono text-[11px] text-center">RESULT</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {paperHistory.map((row) => (
+                        <TableRow key={row.id} className="border-border font-mono text-xs">
+                          <TableCell className="font-bold text-white">{row.symbol}</TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "text-[10px]",
+                                row.direction === "UP"
+                                  ? "text-emerald-400 border-emerald-500/30"
+                                  : "text-rose-400 border-rose-500/30"
+                              )}
+                            >
+                              {row.direction === "UP" ? "🟢 UP" : "🔴 DOWN"} ({row.confidence}%)
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-zinc-300">
+                            {row.setupType === "1H_EXHAUSTION_SNAP" ? "1H Snap" : "2H Sweep"} · {row.horizonMinutes}m
+                          </TableCell>
+                          <TableCell className="text-zinc-400">{formatPktDateTime(row.signalBarIso)}</TableCell>
+                          <TableCell className="text-right whitespace-nowrap">
+                            <span className="text-zinc-200">${formatCryptoPrice(row.entryPrice)}</span>
+                            <span className="text-zinc-500 mx-1">→</span>
+                            <span className={row.exitPrice !== null ? "text-white font-semibold" : "text-zinc-500"}>
+                              {row.exitPrice !== null ? `$${formatCryptoPrice(row.exitPrice)}` : "Waiting expiry"}
+                            </span>
+                          </TableCell>
+                          <TableCell
+                            className={cn(
+                              "text-right font-semibold",
+                              row.movePct === null
+                                ? "text-zinc-500"
+                                : row.movePct >= 0
+                                ? "text-emerald-400"
+                                : "text-rose-400"
+                            )}
+                          >
+                            {row.movePct !== null ? `${row.movePct > 0 ? "+" : ""}${row.movePct.toFixed(2)}%` : "—"}
+                          </TableCell>
+                          <TableCell className="text-center">
+                            {row.status === "WIN" ? (
+                              <Badge variant="outline" className="bg-emerald-500/20 text-emerald-300 border-emerald-500/50 text-[10px] font-bold">
+                                ✅ WIN
+                              </Badge>
+                            ) : row.status === "LOSS" ? (
+                              <Badge variant="outline" className="bg-rose-500/20 text-rose-300 border-rose-500/50 text-[10px] font-bold">
+                                ❌ LOSS
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="bg-cyan-500/20 text-cyan-300 border-cyan-500/40 text-[10px] font-bold">
+                                ⏳ PENDING ({Math.ceil(row.remainingSeconds / 60)}m)
+                              </Badge>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* Empirical Historical Backtester Tab */}

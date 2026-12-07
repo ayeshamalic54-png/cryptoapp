@@ -612,22 +612,52 @@ function evaluateClosed15mBar(
     };
   }
 
-  // 3) Honest WAIT / Watch State (never blind entry!)
+  // 3) Honest WAIT / Watch State with Continuous Real-Time Readiness Score (14–71% on closed bar + live pulse)
   let lean: OptionsBiasLean = "CHOP";
-  let watchScore = 35;
   if (ctx.h4Bull && ctx.h1Bull && ctx.btcBull) {
     lean = "LEAN_UP";
-    watchScore = 62 + (tr >= 0.51 ? 5 : 0);
   } else if (ctx.h4Bear && ctx.h1Bear && ctx.btcBear) {
     lean = "LEAN_DOWN";
-    watchScore = 62 + (tr <= 0.49 ? 5 : 0);
   } else if (ctx.h4Bull || ctx.h1Bull) {
     lean = "LEAN_UP";
-    watchScore = 48;
   } else if (ctx.h4Bear || ctx.h1Bear) {
     lean = "LEAN_DOWN";
-    watchScore = 48;
   }
+
+  const htfScore =
+    (ctx.h4Bull && ctx.h1Bull && ctx.btcBull) || (ctx.h4Bear && ctx.h1Bear && ctx.btcBear)
+      ? 34
+      : (ctx.h4Bull && ctx.h1Bull) || (ctx.h4Bear && ctx.h1Bear)
+      ? 26
+      : ctx.h4Bull || ctx.h1Bull || ctx.h4Bear || ctx.h1Bear
+      ? 18
+      : 8;
+
+  const flowEdge =
+    lean === "LEAN_UP"
+      ? Math.max(0, tr - 0.40)
+      : lean === "LEAN_DOWN"
+      ? Math.max(0, 0.60 - tr)
+      : Math.abs(tr - 0.50);
+  const flowAlignedCvd = (lean === "LEAN_UP" && cvd3 > 0) || (lean === "LEAN_DOWN" && cvd3 < 0);
+  const flowScore = Math.min(13, Math.round(flowEdge * 55)) + (flowAlignedCvd ? 2 : 0);
+
+  const nearLo = curLow <= p20Low * 1.003;
+  const nearHi = curHigh >= p20High * 0.997;
+  const sweepProx = (lean === "LEAN_UP" && nearLo) || (lean === "LEAN_DOWN" && nearHi) ? 4 : nearLo || nearHi ? 2 : 0;
+  const bbScore = Math.min(5, Math.round(Math.abs(bbz) * 2.5));
+  const volExpand = Math.min(4, Math.round(Math.max(0, vr - 0.65) * 4.5));
+  const rsiScore =
+    lean === "LEAN_UP"
+      ? Math.max(0, Math.min(3, Math.round((68 - rsi) / 8)))
+      : lean === "LEAN_DOWN"
+      ? Math.max(0, Math.min(3, Math.round((rsi - 32) / 8)))
+      : Math.min(3, Math.round(Math.abs(rsi - 50) / 6));
+  const atrScore = gates.volatilityOk
+    ? 6
+    : Math.max(0, Math.min(5, Math.round((atrPct / Math.max(0.05, minAtrPct)) * 5)));
+
+  const watchScore = Math.max(14, Math.min(71, htfScore + flowScore + sweepProx + bbScore + volExpand + rsiScore + atrScore));
 
   return {
     action: "WAIT",
@@ -1037,7 +1067,30 @@ export async function analyzeCoinOptions(params: {
 
   const lastIdx = closed15.length - 1;
   const effAtrFloor = resolveEffectiveAtrFloor(symbol, 0.35);
-  const lastEval = evaluateClosed15mBar(lastIdx, closed15, ind15, htfContexts[lastIdx]!, effAtrFloor);
+  const rawEval = evaluateClosed15mBar(lastIdx, closed15, ind15, htfContexts[lastIdx]!, effAtrFloor);
+
+  // Add volume-weighted forming-bar micro-pulse so WAIT confidence moves smoothly with live price & order flow (never jumps on tiny 1-tick opens, capped <= 73%)
+  let liveConfidence = rawEval.confidence;
+  const lastClosedBar = closed15[lastIdx]!;
+  const formingBar = raw15m.length > 0 ? raw15m[raw15m.length - 1]! : lastClosedBar;
+  const formingVol = formingBar.volume && formingBar.volume > 0 ? formingBar.volume : 0;
+  const prevClosedVol = lastClosedBar.volume && lastClosedBar.volume > 0 ? lastClosedBar.volume : 1;
+  const volWeight = formingBar.time > lastClosedBar.time ? Math.min(1, formingVol / Math.max(1e-9, prevClosedVol * 0.35)) : 1;
+  const rawFormingRatio =
+    formingVol > 0 && formingBar.takerBuyVolume !== undefined && Number.isFinite(formingBar.takerBuyVolume)
+      ? Math.max(0.02, Math.min(0.98, formingBar.takerBuyVolume / formingVol))
+      : ind15.takerRatio[lastIdx]!;
+  const blendedTakerRatio = ind15.takerRatio[lastIdx]! * (1 - volWeight) + rawFormingRatio * volWeight;
+
+  if (rawEval.action === "WAIT") {
+    const atrSafe = Math.max(ind15.atr14[lastIdx]! || livePrice * 0.003, livePrice * 0.001);
+    const dirSign = rawEval.lean === "LEAN_DOWN" ? -1 : rawEval.lean === "LEAN_UP" ? 1 : 0.35;
+    const pricePush = ((livePrice - formingBar.open) / atrSafe) * 2.5 * dirSign;
+    const flowPush = (blendedTakerRatio - 0.5) * 16 * dirSign;
+    const microPulse = Math.max(-4, Math.min(4, Math.round(pricePush + flowPush)));
+    liveConfidence = Math.max(12, Math.min(73, rawEval.confidence + microPulse));
+  }
+  const lastEval: BarEvaluation = { ...rawEval, confidence: liveConfidence };
 
   // Build chart series for recent 80 closed candles + mark recent non-overlapping signal markers
   const chartStart = Math.max(0, closed15.length - 85);
@@ -1078,9 +1131,8 @@ export async function analyzeCoinOptions(params: {
     });
   }
 
-  const lastBar = closed15[lastIdx]!;
   const atrPct = Number(ind15.atrPct[lastIdx]!.toFixed(2));
-  const takerBuyPct = Number((ind15.takerRatio[lastIdx]! * 100).toFixed(1));
+  const takerBuyPct = Number((blendedTakerRatio * 100).toFixed(1));
   const preferredSide: "CALL" | "PUT" =
     lastEval.action === "DOWN" || (lastEval.action === "WAIT" && lastEval.lean === "LEAN_DOWN") ? "PUT" : "CALL";
 
@@ -1119,8 +1171,8 @@ export async function analyzeCoinOptions(params: {
       targetMovePct,
       invalidationPrice: lastEval.invalidationPrice,
       invalidationPct: invPct,
-      signalBarTimeMs: lastBar.time + 900_000,
-      signalBarPkt: formatPktTimeShort(lastBar.time + 900_000),
+      signalBarTimeMs: lastClosedBar.time + 900_000,
+      signalBarPkt: formatPktTimeShort(lastClosedBar.time + 900_000),
       headline: textMeta.headline,
       reasonEn: textMeta.reasonEn,
       reasonEasy: textMeta.reasonEasy,

@@ -13,6 +13,11 @@ import {
   type CoinOptionsAdvisory,
   type OptionsBacktestResponse,
 } from "../lib/optionsEngine";
+import {
+  getPaperTrackerSnapshot,
+  resolveExpiredPaperSignals,
+  syncPaperSignalsWithAdvisories,
+} from "../lib/optionsPaperTracker";
 
 const router = Router();
 
@@ -140,6 +145,23 @@ async function computeConfiguredCoinSignals() {
   const watchCount = advisories.filter((a) => a.action === "WAIT" && a.lean !== "CHOP").length;
   const waitCount = advisories.length - upCount - downCount - watchCount;
 
+  // Automatically record newly confirmed >=75% UP/DOWN signals and resolve expired 1H/2H paper trades
+  await syncPaperSignalsWithAdvisories(advisories).catch(() => {});
+  const paper = await getPaperTrackerSnapshot(40).catch(() => ({
+    summary: {
+      totalTracked: 0,
+      resolvedCount: 0,
+      wins: 0,
+      losses: 0,
+      pendingCount: 0,
+      winRatePct: 0,
+      eventNetUnits: 0,
+      avgMovePct: 0,
+    },
+    history: [],
+    latestBySymbol: {},
+  }));
+
   const next15mCloseMs = Math.ceil(nowMs / 900_000) * 900_000;
 
   return {
@@ -159,9 +181,36 @@ async function computeConfiguredCoinSignals() {
       watchCount,
       waitCount,
     },
+    paperSummary: paper.summary,
+    paperHistory: paper.history,
+    latestPaperBySymbol: paper.latestBySymbol,
     coins: advisories,
   };
 }
+
+export async function refreshOptionsSignalsSnapshot(): Promise<void> {
+  if (!inFlightSignals) {
+    inFlightSignals = computeConfiguredCoinSignals()
+      .then((payload) => {
+        signalsCache = { ts: Date.now(), payload };
+        return payload;
+      })
+      .finally(() => {
+        inFlightSignals = null;
+      });
+  }
+  await inFlightSignals;
+}
+
+router.get("/options/paper-history", async (_req, res) => {
+  try {
+    await resolveExpiredPaperSignals().catch(() => {});
+    const snapshot = await getPaperTrackerSnapshot(60);
+    return res.json(snapshot);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load paper signal history" });
+  }
+});
 
 router.get("/options/signals", async (req, res) => {
   try {

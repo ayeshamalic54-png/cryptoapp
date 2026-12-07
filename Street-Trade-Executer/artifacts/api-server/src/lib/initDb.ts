@@ -172,6 +172,26 @@ export async function initDb(): Promise<void> {
       action VARCHAR(20) DEFAULT 'NONE',
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )`,
+    `CREATE TABLE IF NOT EXISTS options_paper_signals (
+      id SERIAL PRIMARY KEY,
+      symbol VARCHAR(30) NOT NULL,
+      direction VARCHAR(10) NOT NULL,
+      setup_type VARCHAR(40) NOT NULL,
+      confidence NUMERIC(6, 2) NOT NULL,
+      horizon_minutes INTEGER NOT NULL,
+      signal_bar_time_ms BIGINT NOT NULL,
+      expiry_time_ms BIGINT NOT NULL,
+      entry_price NUMERIC(24, 8) NOT NULL,
+      target_price NUMERIC(24, 8) NOT NULL,
+      invalidation_price NUMERIC(24, 8) NOT NULL,
+      contract_symbol VARCHAR(60),
+      exit_price NUMERIC(24, 8),
+      move_pct NUMERIC(10, 4),
+      status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+      resolved_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT uniq_options_paper_sig UNIQUE (symbol, signal_bar_time_ms)
+    )`,
   ];
 
   const client = await pool.connect();

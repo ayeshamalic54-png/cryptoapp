@@ -4,6 +4,8 @@ import app from "./app";
 import { initWsServer } from "./lib/ws";
 import { initDb } from "./lib/initDb";
 import { startCryptoBotWorker } from "./lib/cryptoBotWorker";
+import { startOptionsPaperTracker } from "./lib/optionsPaperTracker";
+import { refreshOptionsSignalsSnapshot } from "./routes/options";
 import { logger } from "./lib/logger";
 
 const rawPort = process.env["PORT"] || "8090";
@@ -26,6 +28,7 @@ initDb()
       }
       logger.info({ port }, "Server listening");
       startCryptoBotWorker();
+      startOptionsPaperTracker(refreshOptionsSignalsSnapshot);
     });
   })
   .catch((err) => {
