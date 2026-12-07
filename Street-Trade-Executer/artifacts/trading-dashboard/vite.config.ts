@@ -1,3 +1,5 @@
+process.env.RAYON_NUM_THREADS ??= "1";
+process.env.GOMAXPROCS ??= "1";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -13,7 +15,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    runtimeErrorOverlay(),
+    ...(process.env.NODE_ENV !== "production" ? [runtimeErrorOverlay()] : []),
     ...(process.env.NODE_ENV !== "production" &&
     process.env.REPL_ID !== undefined
       ? [
@@ -40,9 +42,11 @@ export default defineConfig({
     outDir: path.resolve(import.meta.dirname, "dist"),
     emptyOutDir: true,
     sourcemap: false,
-    chunkSizeWarningLimit: 2000,
+    // Keep peak Vite/esbuild RAM well under Render 512MB container limits during builds
+    minify: false,
+    chunkSizeWarningLimit: 3500,
     rollupOptions: {
-      maxParallelFileOps: 2,
+      maxParallelFileOps: 1,
     },
   },
   server: {
