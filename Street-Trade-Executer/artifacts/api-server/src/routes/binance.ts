@@ -166,14 +166,18 @@ function mapRawKlines(raw: any[], priceScale = 1): OhlcBar[] {
     low: Number(k[3]) * priceScale,
     close: Number(k[4]) * priceScale,
     volume: Number(k[5] ?? 100) / (priceScale > 1 ? priceScale : 1),
+    takerBuyVolume: Number(k[9] ?? 0) / (priceScale > 1 ? priceScale : 1),
   }));
 }
 
+type BinanceInterval = "1m" | "5m" | "15m" | "1h" | "4h";
 type KlineMetaResult = { bars: OhlcBar[]; resolvedSymbol: string; marketType: "FUTURES" | "SPOT" };
 const klineCache = new Map<string, { ts: number; data: KlineMetaResult }>();
 const inFlightKlines = new Map<string, Promise<KlineMetaResult>>();
 
-function getKlineCacheTtlMs(interval: "1m" | "5m" | "15m"): number {
+function getKlineCacheTtlMs(interval: BinanceInterval): number {
+  if (interval === "4h") return 240_000;
+  if (interval === "1h") return 120_000;
   if (interval === "15m") return 45_000;
   if (interval === "5m") return 15_000;
   return 10_000;
@@ -181,7 +185,7 @@ function getKlineCacheTtlMs(interval: "1m" | "5m" | "15m"): number {
 
 export async function fetchBinanceKlinesWithMeta(
   symbol: string,
-  interval: "1m" | "5m" | "15m",
+  interval: BinanceInterval,
   limit = 120
 ): Promise<KlineMetaResult> {
   const sym = await resolveLiveBinanceSymbol(symbol);
@@ -259,7 +263,7 @@ export async function fetchBinanceKlinesWithMeta(
   return task;
 }
 
-export async function fetchBinanceKlines(symbol: string, interval: "1m" | "5m" | "15m", limit = 120): Promise<OhlcBar[]> {
+export async function fetchBinanceKlines(symbol: string, interval: BinanceInterval, limit = 120): Promise<OhlcBar[]> {
   const res = await fetchBinanceKlinesWithMeta(symbol, interval, limit);
   return res.bars;
 }

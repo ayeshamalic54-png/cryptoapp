@@ -15,6 +15,7 @@ export interface OhlcBar {
   low: number;
   close: number;
   volume?: number;
+  takerBuyVolume?: number;
 }
 
 export interface CryptoScale {

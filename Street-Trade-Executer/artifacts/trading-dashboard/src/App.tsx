@@ -11,6 +11,7 @@ import Metrics from "@/pages/metrics";
 import Config from "@/pages/config";
 import Markets from "@/pages/markets";
 import Backtest from "@/pages/backtest";
+import OptionsPage from "@/pages/options";
 import NotFound from "@/pages/not-found";
 import Backup from "@/pages/backup";
 import Login from "@/pages/login";
@@ -33,6 +34,7 @@ function Router() {
         <Route path="/signals" component={Signals} />
         <Route path="/metrics" component={Metrics} />
         <Route path="/markets" component={Markets} />
+        <Route path="/options" component={OptionsPage} />
         <Route path="/config" component={Config} />
         <Route path="/backtest" component={Backtest} />
         <Route path="/backup" component={Backup} />

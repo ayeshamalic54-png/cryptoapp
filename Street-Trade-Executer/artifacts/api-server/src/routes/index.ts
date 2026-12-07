@@ -11,6 +11,7 @@ import backtestRouter from "./backtest";
 import backupRouter from "./backup";
 import authRouter from "./auth";
 import binanceRouter from "./binance";
+import optionsRouter from "./options";
 
 const router = Router();
 
@@ -26,5 +27,6 @@ router.use(backtestRouter);
 router.use(backupRouter);
 router.use(authRouter);
 router.use(binanceRouter);
+router.use(optionsRouter);
 
 export default router;

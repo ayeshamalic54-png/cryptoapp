@@ -12,6 +12,7 @@ import {
   Menu,
   X,
   Database,
+  Compass,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +26,7 @@ export function Layout({ children }: LayoutProps) {
 
   const navItems = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
+    { href: "/options", label: "Binance Options", icon: Compass },
     { href: "/markets", label: "Markets", icon: TrendingUp },
     { href: "/trades", label: "Trades", icon: ListOrdered },
     { href: "/signals", label: "Signals", icon: Activity },
