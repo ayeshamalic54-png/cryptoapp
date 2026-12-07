@@ -214,7 +214,9 @@ function detectMarketStructure(dfM15: OhlcBar[], scale: CryptoScale): "BULLISH" 
 
   const currClose = dfM15[dfM15.length - 1]!.close;
   const [lastShVal, lastShIdx] = highs[highs.length - 1]!;
+  const [prevShVal] = highs[highs.length - 2]!;
   const [lastSlVal, lastSlIdx] = lows[lows.length - 1]!;
+  const [prevSlVal] = lows[lows.length - 2]!;
 
   let lastBullBos = -1;
   for (let k = lastShIdx + 1; k < dfM15.length; k++) {
@@ -235,6 +237,27 @@ function detectMarketStructure(dfM15: OhlcBar[], scale: CryptoScale): "BULLISH" 
   if (hasLh && hasLl) {
     if (lastBullBos > lastBearBos && currClose > lastShVal) return "BULLISH";
     return "BEARISH";
+  }
+  // When both a Higher High and Lower Low appear (expanding swing or post-low rally):
+  // prioritize structural recency & confirmed BOS instead of unconditionally letting an older LL flip uptrends BEARISH.
+  if (hasHh && hasLl) {
+    if (lastShIdx > lastSlIdx) {
+      if (currClose < lastSlVal && lastBearBos > lastBullBos) return "BEARISH";
+      if (currClose > prevShVal || lastBullBos > lastBearBos || currClose > (lastShVal + lastSlVal) / 2) {
+        return "BULLISH";
+      }
+      return "NEUTRAL";
+    }
+    if (lastSlIdx > lastShIdx) {
+      if (currClose > lastShVal && lastBullBos > lastBearBos) return "BULLISH";
+      if (currClose < prevSlVal || lastBearBos > lastBullBos || currClose < (lastShVal + lastSlVal) / 2) {
+        return "BEARISH";
+      }
+      return "NEUTRAL";
+    }
+    if (currClose > keyResistance) return "BULLISH";
+    if (currClose < keySupport) return "BEARISH";
+    return "NEUTRAL";
   }
   if (hasLl) return currClose > keyResistance ? "BULLISH" : "BEARISH";
   if (hasHh) return currClose < keySupport ? "BEARISH" : "BULLISH";
@@ -1559,9 +1582,10 @@ function evaluateClosedSmcSetup(
       legFvgs = (isBull ? lz.bullFvg : lz.bearFvg).filter((z) => z.idx >= sw.sweepIdx && z.idx <= maxLegIdx);
       const legObs = (isBull ? lz.bullOb : lz.bearOb).filter((z) => z.idx >= sw.sweepIdx && z.idx <= maxLegIdx);
 
-      if (legFvgs.length > 0 || legObs.length > 0) {
+      // Parity with Forex strict SMC: Step 4 requires an actual Sweep -> CHoCH Displacement FVG (no weak OB-only chop entries)
+      if (legFvgs.length > 0) {
         fvgOk = true;
-        const poi = checkPoiRetest(closedBar, prevBar, closedIdx, legFvgs, legObs, isBull, scale, undefined, true);
+        const poi = checkPoiRetest(closedBar, prevBar, closedIdx, legFvgs, legObs, isBull, scale, undefined, false);
         const matched = poi.matched;
         if (matched) {
           poiKind = poi.poiKind;
@@ -1997,7 +2021,7 @@ export function analyzeLiveSmcTelemetry(
         ? "WAITING ⚪ (Awaiting Break)"
         : "FAIL ⚪",
       choch_price: (chochOk || hasSweep) && chochLvl > 0 ? rndPrice(chochLvl, scale.digits) : 0,
-      fvg_status: fvgOk ? `PASS 🟢 (${legFvgs.length} ${useM1Telemetry ? "M1 " : ""}${poiKind !== "NONE" ? poiKind : "FVG/OB"})` : "FAIL ⚪",
+      fvg_status: fvgOk ? `PASS 🟢 (${legFvgs.length} ${useM1Telemetry ? "M1 " : ""}${poiKind === "OB+FVG" ? "OB+FVG" : "FVG"})` : "FAIL ⚪",
       retest_status: retestOk ? `PASS 🟢 (${useM1Telemetry ? "M1 " : ""}${poiStr})` : "FAIL ⚪",
       s6_status: s6Ok ? `PASS 🟢 (${useM1Telemetry ? "M1 " : ""}Rejection)` : "FAIL ⚪",
       s7_status: s7Ok ? "PASS 🟢 (Confirmed)" : "FAIL ⚪",

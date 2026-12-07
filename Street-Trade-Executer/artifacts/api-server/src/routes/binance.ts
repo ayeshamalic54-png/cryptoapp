@@ -19,7 +19,8 @@ export const TOP_10_CRYPTO_COINS = [
 ];
 
 function getBinanceBaseUrl(): string {
-  const isTestnet = ["true", "1", "yes"].includes((process.env.USE_BINANCE_TESTNET || "").trim().toLowerCase());
+  const raw = (process.env.USE_BINANCE_TESTNET || process.env.BINANCE_TESTNET || "").trim().toLowerCase();
+  const isTestnet = ["true", "1", "yes"].includes(raw);
   return isTestnet ? "https://testnet.binancefuture.com" : "https://fapi.binance.com";
 }
 
@@ -194,8 +195,23 @@ export async function fetchBinanceKlinesWithMeta(
   if (existingFlight) return existingFlight;
 
   const task = (async (): Promise<KlineMetaResult> => {
-    // Always query public Mainnet Futures first so scanner/chart klines never consume Testnet signed-IP quota
-    if (!getHostCooldownState("https://fapi.binance.com").coolingDown) {
+    // Query the active execution venue first (Testnet when USE_BINANCE_TESTNET=true, else Mainnet)
+    // so SMC setups match the exact candle structure and book where orders fill and SL/TP trigger.
+    const activeBase = getBinanceBaseUrl();
+    if (!getHostCooldownState(activeBase).coolingDown) {
+      const activeRaw = await fetchJsonSafe(
+        `${activeBase}/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&limit=${limit}`,
+        7000
+      );
+      if (Array.isArray(activeRaw) && activeRaw.length > 0) {
+        const res: KlineMetaResult = { bars: mapRawKlines(activeRaw, 1), resolvedSymbol: sym, marketType: "FUTURES" };
+        klineCache.set(cacheKey, { ts: Date.now(), data: res });
+        return res;
+      }
+    }
+
+    // Fallback to public Mainnet Futures if Testnet klines are temporarily throttled or unlisted
+    if (activeBase !== "https://fapi.binance.com" && !getHostCooldownState("https://fapi.binance.com").coolingDown) {
       const raw = await fetchJsonSafe(
         `https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&limit=${limit}`,
         7000
@@ -207,7 +223,7 @@ export async function fetchBinanceKlinesWithMeta(
       }
     }
 
-    // Geo-block fallback via Binance Vision public CDN before touching Testnet
+    // Geo-block fallback via Binance Vision public CDN
     const catalogType = await getSymbolMarketType(sym);
     const spotRaw = await fetchJsonSafe(
       `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&limit=${limit}`,
@@ -226,19 +242,6 @@ export async function fetchBinanceKlinesWithMeta(
       );
       if (Array.isArray(kRaw) && kRaw.length > 0) {
         const res: KlineMetaResult = { bars: mapRawKlines(kRaw, 1000), resolvedSymbol: sym, marketType: "FUTURES" };
-        klineCache.set(cacheKey, { ts: Date.now(), data: res });
-        return res;
-      }
-    }
-
-    const activeBase = getBinanceBaseUrl();
-    if (activeBase !== "https://fapi.binance.com" && !getHostCooldownState(activeBase).coolingDown) {
-      const raw = await fetchJsonSafe(
-        `${activeBase}/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&limit=${limit}`,
-        7000
-      );
-      if (Array.isArray(raw) && raw.length > 0) {
-        const res: KlineMetaResult = { bars: mapRawKlines(raw, 1), resolvedSymbol: sym, marketType: "FUTURES" };
         klineCache.set(cacheKey, { ts: Date.now(), data: res });
         return res;
       }

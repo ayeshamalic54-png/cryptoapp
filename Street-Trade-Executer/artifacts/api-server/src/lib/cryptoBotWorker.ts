@@ -62,7 +62,8 @@ let lastSyncedConfigLev = 0;
 let didInitialLedgerReconcile = false;
 
 function isTestnet(): boolean {
-  return ["true", "1", "yes"].includes((process.env.USE_BINANCE_TESTNET || "").trim().toLowerCase());
+  const raw = (process.env.USE_BINANCE_TESTNET || process.env.BINANCE_TESTNET || "").trim().toLowerCase();
+  return ["true", "1", "yes"].includes(raw);
 }
 
 function getBaseUrl(): string {

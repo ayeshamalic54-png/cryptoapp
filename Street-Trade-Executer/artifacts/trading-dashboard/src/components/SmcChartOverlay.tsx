@@ -655,13 +655,17 @@ export function SmcChartOverlay({
 
   const svgWidth = Math.max(320, effectiveWidth);
   const svgHeight = isMobile ? 410 : 475;
-  const chartLeft = isMobile ? 4 : 20;
-  const rightTagWidth = isMobile ? 96 : 154;
+  const chartLeft = isMobile ? 4 : 18;
+  const rightTagWidth = isMobile ? 86 : 148;
   const chartRight = svgWidth - (rightTagWidth + 6);
   const chartTop = isMobile ? 16 : 25;
   const chartBottom = svgHeight - (isMobile ? 24 : 35);
   const plotWidth = Math.max(120, chartRight - chartLeft);
   const plotHeight = Math.max(100, chartBottom - chartTop);
+  // Dedicated Right-Margin Annotation Gutter (zero candlesticks drawn in candlePlotRight..chartRight)
+  const zoneGutterWidth = isMobile ? Math.min(106, Math.round(plotWidth * 0.35)) : Math.min(176, Math.round(plotWidth * 0.25));
+  const candlePlotWidth = Math.max(isMobile ? 132 : 240, plotWidth - zoneGutterWidth);
+  const candlePlotRight = chartLeft + candlePlotWidth;
 
   const showSlLevel = isTradeActive || s2Pass;
   const showTpLevel = isTradeActive || s4Pass;
@@ -701,8 +705,8 @@ export function SmcChartOverlay({
     return chartBottom - ((clamped - minPrice) / priceRange) * plotHeight;
   };
 
-  const candleSpacing = plotWidth / Math.max(1, candles.length);
-  const candleBodyWidth = Math.max(isMobile ? 9 : 13, Math.min(isMobile ? 24 : 38, candleSpacing * 0.74));
+  const candleSpacing = candlePlotWidth / Math.max(1, candles.length);
+  const candleBodyWidth = Math.max(isMobile ? 3.2 : 5, Math.min(isMobile ? 11 : 19, candleSpacing * 0.72));
 
   const marketStructure = useMemo(() => {
     if (!candles || candles.length < 5) {
@@ -820,9 +824,7 @@ export function SmcChartOverlay({
       const boxHeight = Math.max(10, Math.abs(botY - topY));
       const title = isMobile ? (s5Pass ? "S5 FVG" : "FVG") : s5Pass ? "STEP 5 RETEST FVG" : s4Pass ? "S4 DISPLACEMENT FVG" : "FVG";
       const sub = `${fmtP(fvgBounds.low)}-${fmtP(fvgBounds.high)}`;
-      const dynW = Math.min(maxBadgeW, Math.round(`${title} ${sub}`.length * (isMobile ? 4.9 : 5.8) + (isMobile ? 14 : 18)));
-      const badgeX = Math.max(chartLeft + 6, Math.min(chartRight - dynW - (isMobile ? 8 : 96), originX + 4));
-
+      const pillW = Math.max(72, zoneGutterWidth - 10);
       list.push({
         id: "fvg-primary",
         low: fvgBounds.low,
@@ -832,10 +834,10 @@ export function SmcChartOverlay({
         topY,
         botY,
         boxHeight,
-        boxWidth: Math.max(candleSpacing * 2.5, chartRight - originX),
-        badgeX,
-        badgeY: Math.min(chartBottom - 36, Math.max(chartTop + 20, topY + 2)),
-        badgeWidth: dynW,
+        boxWidth: Math.max(candleSpacing * 2, candlePlotRight - originX),
+        badgeX: candlePlotRight + 5,
+        badgeY: Math.min(chartBottom - 20, Math.max(chartTop + 6, (topY + botY) / 2 - badgeH / 2)),
+        badgeWidth: pillW,
         badgeHeight: badgeH,
         badgeBg: s5Pass ? "#064e3b" : s4Pass ? "#134e4a" : "#0b1120",
         badgeStroke: s5Pass ? "#10b981" : s4Pass ? "#14b8a6" : isBullishSetup ? "#10b981" : "#f43f5e",
@@ -852,7 +854,7 @@ export function SmcChartOverlay({
     }
 
     parsedActiveZones.forEach((z, idx) => {
-      if (list.length >= 6) return;
+      if (list.length >= 12) return;
       const isOB = z.type.toUpperCase().includes("OB");
       const isBreaker = z.type.toUpperCase().includes("BREAKER");
       const isIFVG = z.type.toUpperCase().includes("IFVG");
@@ -866,28 +868,28 @@ export function SmcChartOverlay({
       const botY = getY(z.low);
       const boxHeight = Math.max(9, Math.abs(botY - topY));
 
-      let boxFill = "rgba(6, 182, 212, 0.14)";
+      let boxFill = "rgba(6, 182, 212, 0.10)";
       let boxStroke = "#06b6d4";
       let badgeBg = "#082f49";
       let badgeStroke = "#22d3ee";
       let strokeDash = "4 3";
-      let strokeWidth = 1.3;
+      let strokeWidth = 1.2;
       if (isOB) {
-        boxFill = z.isBullish ? "rgba(59, 130, 246, 0.15)" : "rgba(168, 85, 247, 0.15)";
+        boxFill = z.isBullish ? "rgba(59, 130, 246, 0.11)" : "rgba(168, 85, 247, 0.11)";
         boxStroke = z.isBullish ? "#3b82f6" : "#a855f7";
         badgeBg = z.isBullish ? "#0f172a" : "#2e1065";
         badgeStroke = z.isBullish ? "#60a5fa" : "#c084fc";
         strokeDash = "none";
-        strokeWidth = 1.5;
+        strokeWidth = 1.3;
       } else if (isBreaker) {
-        boxFill = "rgba(245, 158, 11, 0.15)";
+        boxFill = "rgba(245, 158, 11, 0.11)";
         boxStroke = "#f59e0b";
         badgeBg = "#271406";
         badgeStroke = "#fbbf24";
         strokeDash = "5 3";
-        strokeWidth = 1.5;
+        strokeWidth = 1.3;
       } else if (isIFVG) {
-        boxFill = "rgba(6, 182, 212, 0.14)";
+        boxFill = "rgba(6, 182, 212, 0.10)";
         boxStroke = "#06b6d4";
         badgeBg = "#082f49";
         badgeStroke = "#22d3ee";
@@ -895,18 +897,15 @@ export function SmcChartOverlay({
       }
 
       const shortName = isOB
-        ? isMobile
-          ? z.isBullish ? "BULL OB" : "BEAR OB"
-          : z.isBullish ? "BULLISH OB" : "BEARISH OB"
+        ? z.isBullish ? "BULL OB" : "BEAR OB"
         : isBreaker
-        ? isMobile ? "BREAKER" : "BREAKER BLOCK"
+        ? "BREAKER"
         : isIFVG
-        ? isMobile ? "iFVG" : "INVERSION FVG"
-        : isMobile ? "FVG" : z.isBullish ? "BULLISH FVG" : "BEARISH FVG";
+        ? "iFVG"
+        : z.isBullish ? "BULL FVG" : "BEAR FVG";
 
       const subStr = `${fmtP(z.low)}-${fmtP(z.high)}`;
-      const dynW = Math.min(maxBadgeW, Math.round(`${shortName} ${subStr}`.length * (isMobile ? 4.9 : 5.8) + (isMobile ? 14 : 18)));
-      const badgeX = Math.max(chartLeft + 6, Math.min(chartRight - dynW - (isMobile ? 8 : 96), originX + 4));
+      const pillW = Math.max(72, zoneGutterWidth - 10);
 
       list.push({
         id: `pz-${idx}`,
@@ -917,10 +916,10 @@ export function SmcChartOverlay({
         topY,
         botY,
         boxHeight,
-        boxWidth: Math.max(candleSpacing * 2.5, chartRight - originX),
-        badgeX,
-        badgeY: Math.min(chartBottom - 36, Math.max(chartTop + 20, topY + 2)),
-        badgeWidth: dynW,
+        boxWidth: Math.max(candleSpacing * 2, candlePlotRight - originX),
+        badgeX: candlePlotRight + 5,
+        badgeY: Math.min(chartBottom - 20, Math.max(chartTop + 6, (topY + botY) / 2 - badgeH / 2)),
+        badgeWidth: pillW,
         badgeHeight: badgeH,
         badgeBg,
         badgeStroke,
@@ -935,51 +934,132 @@ export function SmcChartOverlay({
       });
     });
 
-    // 16-pass bidirectional anti-collision solver (guarantees zero label stacking on Desktop & Mobile)
+    // Deduplicate heavily overlapping bands (>55% Y-overlap) and keep clean top zones closest to livePrice
     const zoneCullPad = Math.max(priceRange * 0.3, scaleRef * 0.005);
-    const visibleBadges = list.filter((z) => !(z.low > maxPrice + zoneCullPad || z.high < minPrice - zoneCullPad));
-    visibleBadges.sort((a, b) => a.badgeY - b.badgeY);
-    const minZoneGap = badgeH + 4;
-    const minBadgeY = chartTop + 20;
-    const maxBadgeY = chartBottom - (isMobile ? 32 : 38);
+    const inView = list.filter((z) => !(z.low > maxPrice + zoneCullPad || z.high < minPrice - zoneCullPad));
+    inView.sort((a, b) => {
+      if (a.isPrimaryFvg !== b.isPrimaryFvg) return a.isPrimaryFvg ? -1 : 1;
+      const da = Math.abs((a.low + a.high) / 2 - (livePrice || scaleRef));
+      const db = Math.abs((b.low + b.high) / 2 - (livePrice || scaleRef));
+      return da - db;
+    });
+    const deduped: typeof list = [];
+    const maxZones = isMobile ? 3 : 4;
+    for (const z of inView) {
+      if (deduped.length >= maxZones) break;
+      const zTop = Math.min(z.topY, z.botY);
+      const zBot = Math.max(z.topY, z.botY);
+      const zSpan = Math.max(4, zBot - zTop);
+      const overlapsExisting = deduped.some((k) => {
+        const kTop = Math.min(k.topY, k.botY);
+        const kBot = Math.max(k.topY, k.botY);
+        const inter = Math.max(0, Math.min(zBot, kBot) - Math.max(zTop, kTop));
+        const minSpan = Math.max(4, Math.min(zSpan, kBot - kTop));
+        return inter / minSpan > 0.58;
+      });
+      if (!overlapsExisting) deduped.push(z);
+    }
+    return deduped;
+  }, [candles, candleMilestones, fvgBounds, parsedActiveZones, chartLeft, candlePlotRight, zoneGutterWidth, chartTop, chartBottom, candleSpacing, isMobile, isBullishSetup, s4Pass, s5Pass, dupTol, digits, minPrice, maxPrice, priceRange, scaleRef, livePrice]);
 
+  // Unified Right-Gutter Vertical Anti-Collision Solver (Zones + Fib OTE pills never touch candles or each other)
+  const gutterAnnotations = useMemo(() => {
+    const pillH = isMobile ? 14 : 16;
+    const minGap = pillH + 3;
+    const pillX = candlePlotRight + 5;
+    const pillW = Math.max(68, zoneGutterWidth - 10);
+    const maxSlots = Math.max(2, Math.floor((chartBottom - chartTop - 10) / minGap));
+
+    interface GutterItem {
+      id: string;
+      targetY: number;
+      solvedY: number;
+      bg: string;
+      stroke: string;
+      textCol: string;
+      text: string;
+      priority: number;
+    }
+
+    const items: GutterItem[] = [];
+    for (const z of renderedSmcZones) {
+      const midY = Math.max(chartTop + 6, Math.min(chartBottom - 6, (z.topY + z.botY) / 2));
+      items.push({
+        id: `gz-${z.id}`,
+        targetY: midY,
+        solvedY: midY,
+        bg: z.badgeBg,
+        stroke: z.badgeStroke,
+        textCol: z.isPrimaryFvg ? "#ffffff" : z.badgeTextColor,
+        text: isMobile ? `${z.badgeTitle} ${fmtP((z.low + z.high) / 2)}` : `${z.badgeTitle} ${z.badgeSub}`,
+        priority: z.isPrimaryFvg ? 100 : z.badgeTitle.includes("FVG") ? 88 : z.badgeTitle.includes("BREAKER") ? 82 : 76,
+      });
+    }
+
+    if (fibOverlay) {
+      const fibDefs = [
+        { key: "702", label: "70.2% OTE", p: fibOverlay.p702, col: "#f59e0b", prio: 94 },
+        { key: "50", label: isMobile ? "50% EQ" : "50.0% EQ", p: fibOverlay.p50, col: "#c084fc", prio: 92 },
+        { key: "618", label: "61.8%", p: fibOverlay.p618, col: "#a855f7", prio: 68 },
+        { key: "786", label: "78.6%", p: fibOverlay.p786, col: "#a855f7", prio: 64 },
+      ];
+      for (const f of fibDefs) {
+        const ly = getY(f.p);
+        if (ly < chartTop + 8 || ly > chartBottom - 8) continue;
+        items.push({
+          id: `gf-${f.key}`,
+          targetY: ly,
+          solvedY: ly,
+          bg: "#090d16",
+          stroke: f.col,
+          textCol: f.col,
+          text: `${f.label} $${fmtP(f.p)}`,
+          priority: f.prio,
+        });
+      }
+    }
+
+    items.sort((a, b) => b.priority - a.priority);
+    const selected = items.slice(0, maxSlots);
+    selected.sort((a, b) => a.targetY - b.targetY);
+
+    const minY = chartTop + 4 + pillH / 2;
+    const maxY = chartBottom - 4 - pillH / 2;
     for (let iter = 0; iter < 16; iter++) {
-      for (let i = 1; i < visibleBadges.length; i++) {
-        const prev = visibleBadges[i - 1]!;
-        const curr = visibleBadges[i]!;
-        const gap = curr.badgeY - prev.badgeY;
-        if (gap < minZoneGap) {
-          const ov = minZoneGap - gap;
-          prev.badgeY -= ov * 0.45;
-          curr.badgeY += ov * 0.55;
+      for (let i = 1; i < selected.length; i++) {
+        const prev = selected[i - 1]!;
+        const curr = selected[i]!;
+        if (curr.solvedY - prev.solvedY < minGap) {
+          const ov = minGap - (curr.solvedY - prev.solvedY);
+          prev.solvedY -= ov * 0.5;
+          curr.solvedY += ov * 0.5;
         }
       }
-      for (let i = visibleBadges.length - 2; i >= 0; i--) {
-        const curr = visibleBadges[i]!;
-        const next = visibleBadges[i + 1]!;
-        const gap = next.badgeY - curr.badgeY;
-        if (gap < minZoneGap) {
-          const ov = minZoneGap - gap;
-          curr.badgeY -= ov * 0.5;
-          next.badgeY += ov * 0.5;
+      for (let i = selected.length - 2; i >= 0; i--) {
+        const curr = selected[i]!;
+        const next = selected[i + 1]!;
+        if (next.solvedY - curr.solvedY < minGap) {
+          const ov = minGap - (next.solvedY - curr.solvedY);
+          curr.solvedY -= ov * 0.5;
+          next.solvedY += ov * 0.5;
         }
       }
     }
-    for (let i = 1; i < visibleBadges.length; i++) {
-      if (visibleBadges[i]!.badgeY < visibleBadges[i - 1]!.badgeY + minZoneGap) {
-        visibleBadges[i]!.badgeY = visibleBadges[i - 1]!.badgeY + minZoneGap;
+    for (let i = 1; i < selected.length; i++) {
+      if (selected[i]!.solvedY < selected[i - 1]!.solvedY + minGap) {
+        selected[i]!.solvedY = selected[i - 1]!.solvedY + minGap;
       }
     }
-    if (visibleBadges.length > 0 && visibleBadges[visibleBadges.length - 1]!.badgeY > maxBadgeY) {
-      const over = visibleBadges[visibleBadges.length - 1]!.badgeY - maxBadgeY;
-      for (const b of visibleBadges) b.badgeY -= over;
+    if (selected.length > 0 && selected[selected.length - 1]!.solvedY > maxY) {
+      const ov = selected[selected.length - 1]!.solvedY - maxY;
+      selected.forEach((s) => (s.solvedY -= ov));
     }
-    if (visibleBadges.length > 0 && visibleBadges[0]!.badgeY < minBadgeY) {
-      const under = minBadgeY - visibleBadges[0]!.badgeY;
-      for (const b of visibleBadges) b.badgeY += under;
+    if (selected.length > 0 && selected[0]!.solvedY < minY) {
+      const un = minY - selected[0]!.solvedY;
+      selected.forEach((s) => (s.solvedY += un));
     }
-    return list;
-  }, [candles, candleMilestones, fvgBounds, parsedActiveZones, chartLeft, chartRight, chartTop, chartBottom, plotWidth, candleSpacing, isMobile, isBullishSetup, s4Pass, s5Pass, dupTol, digits, minPrice, maxPrice, priceRange, scaleRef]);
+    return { items: selected, pillX, pillW, pillH };
+  }, [renderedSmcZones, fibOverlay, candlePlotRight, zoneGutterWidth, chartTop, chartBottom, isMobile, digits, scaleRef, minPrice, priceRange, plotHeight]);
 
   const tagHeight = isMobile ? 15 : 18;
   const minTagGap = tagHeight + 2;
@@ -1147,7 +1227,7 @@ export function SmcChartOverlay({
     const x = ((clientX - rect.left) / rect.width) * svgWidth;
     const y = ((clientY - rect.top) / rect.height) * svgHeight;
     setMousePos({ x, y });
-    if (x >= chartLeft && x <= chartRight) {
+    if (x >= chartLeft && x <= candlePlotRight) {
       const idx = Math.floor((x - chartLeft) / candleSpacing);
       setHoveredCandle(candles[idx] ?? null);
     } else {
@@ -1607,27 +1687,27 @@ export function SmcChartOverlay({
                           <rect
                             x={fibX1}
                             y={yTopOte}
-                            width={Math.max(candleSpacing * 2, chartRight - fibX1)}
+                            width={Math.max(candleSpacing * 2, candlePlotRight - fibX1)}
                             height={hOte}
-                            fill="rgba(168, 85, 247, 0.08)"
-                            stroke="rgba(168, 85, 247, 0.28)"
+                            fill="rgba(168, 85, 247, 0.06)"
+                            stroke="rgba(168, 85, 247, 0.24)"
                             strokeWidth="0.8"
                             strokeDasharray="3 3"
                           />
                           <line
                             x1={fibX1}
                             y1={getY(fibOverlay.fib100)}
-                            x2={Math.min(chartRight - 20, fibX1 + candleSpacing * 10)}
+                            x2={Math.min(candlePlotRight - 10, fibX1 + candleSpacing * 10)}
                             y2={getY(fibOverlay.fib0)}
                             stroke="#94a3b8"
                             strokeWidth="1"
                             strokeDasharray="3 4"
-                            opacity="0.55"
+                            opacity="0.45"
                           />
                           {fibLevelsList.map((lvl) => {
                             const ly = getY(lvl.p);
                             if (ly < chartTop + 4 || ly > chartBottom - 4) return null;
-                            return <line key={lvl.r} x1={fibX1} y1={ly} x2={chartRight} y2={ly} stroke={lvl.col} strokeWidth="1" strokeDasharray={lvl.dash} opacity="0.55" />;
+                            return <line key={lvl.r} x1={fibX1} y1={ly} x2={candlePlotRight} y2={ly} stroke={lvl.col} strokeWidth="0.9" strokeDasharray={lvl.dash} opacity="0.5" />;
                           })}
                         </g>
                       );
@@ -1732,9 +1812,9 @@ export function SmcChartOverlay({
                               <rect
                                 x={entryX}
                                 y={Math.min(getY(effectiveEntryPrice), getY(effectiveTpPrice))}
-                                width={Math.max(candleSpacing * 2, chartRight - entryX)}
+                                width={Math.max(candleSpacing * 2, candlePlotRight - entryX)}
                                 height={Math.max(4, Math.abs(getY(effectiveTpPrice) - getY(effectiveEntryPrice)))}
-                                fill="rgba(16, 185, 129, 0.09)"
+                                fill="rgba(16, 185, 129, 0.08)"
                                 stroke="#10b981"
                                 strokeWidth="1"
                                 strokeDasharray="4 3"
@@ -1742,9 +1822,9 @@ export function SmcChartOverlay({
                               <rect
                                 x={entryX}
                                 y={Math.min(getY(effectiveEntryPrice), getY(effectiveSlPrice))}
-                                width={Math.max(candleSpacing * 2, chartRight - entryX)}
+                                width={Math.max(candleSpacing * 2, candlePlotRight - entryX)}
                                 height={Math.max(4, Math.abs(getY(effectiveSlPrice) - getY(effectiveEntryPrice)))}
-                                fill="rgba(239, 68, 68, 0.09)"
+                                fill="rgba(239, 68, 68, 0.08)"
                                 stroke="#ef4444"
                                 strokeWidth="1"
                                 strokeDasharray="4 3"
@@ -1808,72 +1888,78 @@ export function SmcChartOverlay({
                       );
                     })}
 
-                    {/* ══ LAYER 3 (STRICT FOREGROUND ON TOP OF CANDLES): All Zone, Fib, Sweep, CHoCH, BOS, Liquidity & Trade Pills ══ */}
-                    {fibOverlay && (() => {
-                      const fibLevelsList = [
-                        { r: isMobile ? "50% EQ" : "50.0% EQ", p: fibOverlay.p50, col: "#c084fc" },
-                        { r: "61.8%", p: fibOverlay.p618, col: "#a855f7" },
-                        { r: "70.2% OTE", p: fibOverlay.p702, col: "#f59e0b" },
-                        { r: "78.6%", p: fibOverlay.p786, col: "#a855f7" },
-                      ];
-                      return (
-                        <g pointerEvents="none">
-                          {fibLevelsList.map((lvl) => {
-                            const ly = getY(lvl.p);
-                            if (ly < chartTop + 14 || ly > chartBottom - 8) return null;
-                            const txt = `${lvl.r} $${fmtP(lvl.p)}`;
-                            const pw = Math.min(isMobile ? 96 : 138, Math.round(txt.length * (isMobile ? 4.6 : 5.4) + 10));
-                            const px = chartRight - pw - 4;
-                            const py = Math.max(chartTop + 2, Math.min(chartBottom - 16, ly - 13));
-                            return (
-                              <g key={`fib-lbl-${lvl.r}`}>
-                                <rect x={px} y={py} width={pw} height="13" rx="3" fill="#090d16" fillOpacity={0.93} stroke={lvl.col} strokeWidth="0.85" />
-                                <text x={px + pw / 2} y={py + 9.5} fill={lvl.col} fontSize={isMobile ? "7" : "8"} fontFamily="monospace" fontWeight="800" textAnchor="middle">
-                                  {txt}
-                                </text>
-                              </g>
-                            );
-                          })}
-                        </g>
-                      );
-                    })()}
-
-                    {renderedSmcZones.map((zone) => {
-                      const originCandle = candles[zone.originIdx];
-                      const candleCenterY = originCandle ? getY((originCandle.open + originCandle.close) / 2) : zone.topY;
-                      const zoneCullPad = Math.max(priceRange * 0.3, scaleRef * 0.005);
-                      if (zone.low > maxPrice + zoneCullPad || zone.high < minPrice - zoneCullPad) return null;
-                      const clampedY = Math.max(chartTop + 2, Math.min(chartBottom - 2, zone.topY));
-                      const badgeMidY = zone.badgeY + zone.badgeHeight / 2;
-                      const needsLeader = Math.abs(badgeMidY - clampedY) > 6 || Math.abs(zone.badgeX - zone.originX) > 10;
-                      return (
-                        <g key={`fg-${zone.id}`} pointerEvents="none">
-                          {needsLeader && (
-                            <line x1={zone.originX} y1={clampedY} x2={zone.badgeX} y2={badgeMidY} stroke={zone.badgeStroke} strokeWidth="1" strokeDasharray="2 2" opacity="0.82" />
-                          )}
-                          <circle cx={zone.originX} cy={candleCenterY} r="3" fill={zone.boxStroke} stroke="#ffffff" strokeWidth="1.1" />
-                          <rect x={zone.badgeX} y={zone.badgeY} width={zone.badgeWidth} height={zone.badgeHeight} fill={zone.badgeBg} fillOpacity={0.95} rx="4" stroke={zone.badgeStroke} strokeWidth="1.25" />
-                          <text x={zone.badgeX + (isMobile ? 6 : 7)} y={zone.badgeY + (isMobile ? 10.5 : 12)} fill={zone.isPrimaryFvg ? "#ffffff" : zone.badgeTextColor} fontSize={isMobile ? "7.8" : "9.2"} fontFamily="monospace" fontWeight="900">
-                            {zone.badgeTitle} {zone.badgeSub}
+                    {/* ══ LAYER 3 (CLEAN RIGHT-GUTTER RAIL & COMPACT STRUCTURAL MARKERS — ZERO CANDLE OBSTRUCTION) ══ */}
+                    <line x1={candlePlotRight} y1={chartTop} x2={candlePlotRight} y2={chartBottom} stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" opacity="0.7" />
+                    <g pointerEvents="none">
+                      {gutterAnnotations.items.map((item) => (
+                        <g key={item.id}>
+                          <path
+                            d={`M ${candlePlotRight} ${item.targetY} L ${gutterAnnotations.pillX} ${item.solvedY}`}
+                            stroke={item.stroke}
+                            strokeWidth="1"
+                            strokeDasharray="2 2"
+                            opacity="0.75"
+                          />
+                          <rect
+                            x={gutterAnnotations.pillX}
+                            y={item.solvedY - gutterAnnotations.pillH / 2}
+                            width={gutterAnnotations.pillW}
+                            height={gutterAnnotations.pillH}
+                            rx="3.5"
+                            fill={item.bg}
+                            fillOpacity={0.96}
+                            stroke={item.stroke}
+                            strokeWidth="1"
+                          />
+                          <text
+                            x={gutterAnnotations.pillX + gutterAnnotations.pillW / 2}
+                            y={item.solvedY + (isMobile ? 2.8 : 3.4)}
+                            fill={item.textCol}
+                            fontSize={isMobile ? "6.8" : "8.1"}
+                            fontFamily="monospace"
+                            fontWeight="900"
+                            textAnchor="middle"
+                          >
+                            {item.text}
                           </text>
                         </g>
-                      );
-                    })}
+                      ))}
+                    </g>
 
-                    {/* Foreground Liquidity Pills (BUY-SIDE / SELL-SIDE / EQUAL HIGHS / EQUAL LOWS) */}
+                    {/* Compact Corner Liquidity Pills (Anchored strictly on outer SW HI / SW LO margins, never hiding candles) */}
                     {swingStructure.swingHigh > 0 && (
                       <g pointerEvents="none">
-                        <rect x={chartLeft + 6} y={Math.max(chartTop + 2, getY(swingStructure.swingHigh) - 16)} width={marketStructure.hasEqh ? (isMobile ? 124 : 178) : (isMobile ? 112 : 156)} height="14" rx="3" fill="#083344" fillOpacity={0.95} stroke="#06b6d4" strokeWidth="0.9" />
-                        <text x={chartLeft + 11} y={Math.max(chartTop + 2, getY(swingStructure.swingHigh) - 16) + 10} fill="#67e8f9" fontSize={isMobile ? "7.2" : "8.5"} fontFamily="monospace" fontWeight="800">
-                          {marketStructure.hasEqh ? "⚖️ EQUAL HIGHS (LIQ)" : "💧 BUY-SIDE LIQUIDITY"}
+                        <rect
+                          x={chartLeft + 4}
+                          y={Math.max(chartTop + 2, getY(swingStructure.swingHigh) - 16)}
+                          width={marketStructure.hasEqh ? (isMobile ? 64 : 110) : (isMobile ? 64 : 104)}
+                          height="13"
+                          rx="3"
+                          fill="#083344"
+                          fillOpacity={0.92}
+                          stroke="#06b6d4"
+                          strokeWidth="0.85"
+                        />
+                        <text x={chartLeft + 9} y={Math.max(chartTop + 2, getY(swingStructure.swingHigh) - 16) + 9.5} fill="#67e8f9" fontSize={isMobile ? "6.8" : "8"} fontFamily="monospace" fontWeight="800">
+                          {marketStructure.hasEqh ? (isMobile ? "⚖️ EQH" : "⚖️ EQUAL HIGHS") : (isMobile ? "💧 BSL" : "💧 BUY-SIDE LIQ")}
                         </text>
                       </g>
                     )}
                     {swingStructure.swingLow > 0 && (
                       <g pointerEvents="none">
-                        <rect x={chartLeft + 6} y={Math.min(chartBottom - 16, getY(swingStructure.swingLow) + 3)} width={marketStructure.hasEql ? (isMobile ? 124 : 178) : (isMobile ? 114 : 160)} height="14" rx="3" fill="#083344" fillOpacity={0.95} stroke="#06b6d4" strokeWidth="0.9" />
-                        <text x={chartLeft + 11} y={Math.min(chartBottom - 16, getY(swingStructure.swingLow) + 3) + 10} fill="#67e8f9" fontSize={isMobile ? "7.2" : "8.5"} fontFamily="monospace" fontWeight="800">
-                          {marketStructure.hasEql ? "⚖️ EQUAL LOWS (LIQ)" : "💧 SELL-SIDE LIQUIDITY"}
+                        <rect
+                          x={chartLeft + 4}
+                          y={Math.min(chartBottom - 15, getY(swingStructure.swingLow) + 3)}
+                          width={marketStructure.hasEql ? (isMobile ? 64 : 110) : (isMobile ? 64 : 104)}
+                          height="13"
+                          rx="3"
+                          fill="#083344"
+                          fillOpacity={0.92}
+                          stroke="#06b6d4"
+                          strokeWidth="0.85"
+                        />
+                        <text x={chartLeft + 9} y={Math.min(chartBottom - 15, getY(swingStructure.swingLow) + 3) + 9.5} fill="#67e8f9" fontSize={isMobile ? "6.8" : "8"} fontFamily="monospace" fontWeight="800">
+                          {marketStructure.hasEql ? (isMobile ? "⚖️ EQL" : "⚖️ EQUAL LOWS") : (isMobile ? "💧 SSL" : "💧 SELL-SIDE LIQ")}
                         </text>
                       </g>
                     )}
@@ -1881,27 +1967,12 @@ export function SmcChartOverlay({
                     {/* Foreground BOS Pills */}
                     {marketStructure.bosMarkers.map((bos, bIdx) => (
                       <g key={`bos-fg-${bIdx}`} pointerEvents="none">
-                        <rect x={(bos.x1 + bos.x2) / 2 - 14} y={Math.max(chartTop + 2, bos.y - 14)} width="28" height="12" rx="3" fill={bos.isBull ? "#1e3a8a" : "#831843"} fillOpacity={0.96} stroke={bos.isBull ? "#60a5fa" : "#f472b6"} strokeWidth="0.9" />
-                        <text x={(bos.x1 + bos.x2) / 2} y={Math.max(chartTop + 2, bos.y - 14) + 9} fill="#ffffff" fontSize="8" fontFamily="monospace" fontWeight="900" textAnchor="middle">
+                        <rect x={(bos.x1 + bos.x2) / 2 - 13} y={Math.max(chartTop + 2, bos.y - 13)} width="26" height="11" rx="2.5" fill={bos.isBull ? "#1e3a8a" : "#831843"} fillOpacity={0.92} stroke={bos.isBull ? "#60a5fa" : "#f472b6"} strokeWidth="0.8" />
+                        <text x={(bos.x1 + bos.x2) / 2} y={Math.max(chartTop + 2, bos.y - 13) + 8} fill="#ffffff" fontSize="7.5" fontFamily="monospace" fontWeight="900" textAnchor="middle">
                           BOS
                         </text>
                       </g>
                     ))}
-
-                    {/* Foreground CHoCH LVL Pill + SWEEP / CHOCH Candle Tags */}
-                    {swingStructure.chochLvl > 0 && (() => {
-                      const chY = Math.max(chartTop + 14, Math.min(chartBottom - 6, getY(swingStructure.chochLvl) - 6));
-                      const lbl = `${s3Pass ? "CHOCH" : "CHOCH LVL"} $${fmtP(swingStructure.chochLvl)}`;
-                      const boxW = Math.min(chartRight - chartLeft - 10, Math.max(92, lbl.length * 6.2 + 12));
-                      return (
-                        <g pointerEvents="none">
-                          <rect x={chartLeft + 4} y={chY - 12} width={boxW} height={15} rx="3" fill={s3Pass ? "#d97706" : "#78350f"} fillOpacity={0.95} stroke={s3Pass ? "#fde68a" : "#d97706"} strokeWidth="1" />
-                          <text x={chartLeft + 10} y={chY - 1.5} fill="#ffffff" fontSize={isMobile ? "8" : "9"} fontFamily="monospace" fontWeight="900">
-                            {lbl}
-                          </text>
-                        </g>
-                      );
-                    })()}
 
                     {candles.map((c, idx) => {
                       const cx = chartLeft + (idx + 0.5) * candleSpacing;
@@ -1911,17 +1982,17 @@ export function SmcChartOverlay({
                         <g key={`c-fg-${idx}`} pointerEvents="none">
                           {c.isSweep && (
                             <g>
-                              <rect x={Math.max(chartLeft + 2, Math.min(chartRight - 50, cx - 24))} y={isBullishSetup ? Math.min(chartBottom - 18, yLow + 10) : Math.max(chartTop + 2, yHigh - 26)} width="48" height="16" fill="#0891b2" fillOpacity={0.96} rx="3" stroke="#22d3ee" />
-                              <text x={Math.max(chartLeft + 26, Math.min(chartRight - 26, cx))} y={(isBullishSetup ? Math.min(chartBottom - 18, yLow + 10) : Math.max(chartTop + 2, yHigh - 26)) + 11} fill="#ffffff" fontSize="8.5" fontFamily="monospace" fontWeight="900" textAnchor="middle">
+                              <rect x={Math.max(chartLeft + 2, Math.min(candlePlotRight - 46, cx - 22))} y={isBullishSetup ? Math.min(chartBottom - 16, yLow + 8) : Math.max(chartTop + 2, yHigh - 22)} width="44" height="14" fill="#0891b2" fillOpacity={0.94} rx="3" stroke="#22d3ee" />
+                              <text x={Math.max(chartLeft + 24, Math.min(candlePlotRight - 24, cx))} y={(isBullishSetup ? Math.min(chartBottom - 16, yLow + 8) : Math.max(chartTop + 2, yHigh - 22)) + 10} fill="#ffffff" fontSize="8" fontFamily="monospace" fontWeight="900" textAnchor="middle">
                                 SWEEP
                               </text>
                             </g>
                           )}
                           {c.isChoch && (
                             <g>
-                              <circle cx={cx} cy={isBullishSetup ? Math.max(chartTop + 6, yHigh - 6) : Math.min(chartBottom - 6, yLow + 6)} r="3.5" fill="#f59e0b" stroke="#ffffff" strokeWidth="0.9" />
-                              <rect x={Math.max(chartLeft + 2, Math.min(chartRight - 58, cx - (isMobile ? 24 : 28)))} y={isBullishSetup ? Math.max(chartTop + 2, yHigh - 28) : Math.min(chartBottom - 20, yLow + 12)} width={isMobile ? 48 : 56} height={17} fill="#d97706" fillOpacity={0.96} rx="4" stroke="#fde68a" strokeWidth="1.2" />
-                              <text x={Math.max(chartLeft + 26, Math.min(chartRight - 30, cx))} y={(isBullishSetup ? Math.max(chartTop + 2, yHigh - 28) : Math.min(chartBottom - 20, yLow + 12)) + 11.5} fill="#ffffff" fontSize={isMobile ? "8.5" : "9.5"} fontFamily="monospace" fontWeight="900" textAnchor="middle">
+                              <circle cx={cx} cy={isBullishSetup ? Math.max(chartTop + 6, yHigh - 6) : Math.min(chartBottom - 6, yLow + 6)} r="3.2" fill="#f59e0b" stroke="#ffffff" strokeWidth="0.9" />
+                              <rect x={Math.max(chartLeft + 2, Math.min(candlePlotRight - 50, cx - 23))} y={isBullishSetup ? Math.max(chartTop + 2, yHigh - 24) : Math.min(chartBottom - 18, yLow + 10)} width="46" height="15" fill="#d97706" fillOpacity={0.94} rx="3.5" stroke="#fde68a" strokeWidth="1" />
+                              <text x={Math.max(chartLeft + 25, Math.min(candlePlotRight - 27, cx))} y={(isBullishSetup ? Math.max(chartTop + 2, yHigh - 24) : Math.min(chartBottom - 18, yLow + 10)) + 10.5} fill="#ffffff" fontSize={isMobile ? "7.8" : "8.5"} fontFamily="monospace" fontWeight="900" textAnchor="middle">
                                 CHOCH
                               </text>
                             </g>
@@ -1930,7 +2001,7 @@ export function SmcChartOverlay({
                       );
                     })}
 
-                    {/* Foreground ENTRY, SL ANCHOR, TP1 & TP2 Pills */}
+                    {/* Compact Anchor Dots for Active Bracket (SL/TP/CHOCH values already stack cleanly in Right Axis Rail) */}
                     {(() => {
                       const entryX = chartLeft + (candleMilestones.entry + 0.5) * candleSpacing;
                       const sweepX = chartLeft + (candleMilestones.sweep + 0.5) * candleSpacing;
@@ -1940,42 +2011,20 @@ export function SmcChartOverlay({
                         <g pointerEvents="none">
                           {hasBracket && effectiveEntryPrice > 0 && effectiveTpPrice > 0 && effectiveSlPrice > 0 && (
                             <g>
-                              <rect x={Math.min(chartRight - (isMobile ? 128 : 168), entryX + 12)} y={Math.max(chartTop + 2, Math.min(chartBottom - 24, getY(effectiveEntryPrice) - 11))} width={isMobile ? 124 : 162} height="19" rx="4" fill="#090d16" fillOpacity={0.95} stroke="#38bdf8" strokeWidth="1.2" />
-                              <text x={Math.min(chartRight - (isMobile ? 128 : 168), entryX + 12) + (isMobile ? 62 : 81)} y={Math.max(chartTop + 2, Math.min(chartBottom - 24, getY(effectiveEntryPrice) - 11)) + 13} fill="#38bdf8" fontSize={isMobile ? "7.8" : "9"} fontFamily="monospace" fontWeight="900" textAnchor="middle">
-                                {isTradeActive ? `⚡ ACTIVE ${effectiveRrr}R` : `🎯 SIGNAL ${effectiveRrr}R`} ({isBullishSetup ? "LONG" : "SHORT"})
+                              <rect x={Math.min(candlePlotRight - (isMobile ? 92 : 120), entryX + 8)} y={Math.max(chartTop + 2, Math.min(chartBottom - 20, getY(effectiveEntryPrice) - 10))} width={isMobile ? 88 : 116} height="16" rx="3.5" fill="#090d16" fillOpacity={0.94} stroke="#38bdf8" strokeWidth="1" />
+                              <text x={Math.min(candlePlotRight - (isMobile ? 92 : 120), entryX + 8) + (isMobile ? 44 : 58)} y={Math.max(chartTop + 2, Math.min(chartBottom - 20, getY(effectiveEntryPrice) - 10)) + 11} fill="#38bdf8" fontSize={isMobile ? "7.2" : "8.2"} fontFamily="monospace" fontWeight="900" textAnchor="middle">
+                                {isTradeActive ? `⚡ ${effectiveRrr}R ${isBullishSetup ? "LONG" : "SHORT"}` : `🎯 ${effectiveRrr}R ${isBullishSetup ? "LONG" : "SHORT"}`}
                               </text>
                             </g>
                           )}
                           {showEntryLevel && effectiveEntryPrice > 0 && (
-                            <g>
-                              <circle cx={entryX} cy={getY(effectiveEntryPrice)} r="4.2" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.4" />
-                            </g>
+                            <circle cx={entryX} cy={getY(effectiveEntryPrice)} r="4" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.3" />
                           )}
                           {showSlLevel && effectiveSlPrice > 0 && s2Pass && (
-                            <g>
-                              <circle cx={sweepX} cy={getY(effectiveSlPrice)} r="3.2" fill="#ef4444" stroke="#ffffff" strokeWidth="1" />
-                              <rect x={Math.min(chartRight - (isMobile ? 108 : 140), sweepX + 6)} y={Math.max(chartTop + 2, Math.min(chartBottom - 19, getY(effectiveSlPrice) - 17))} width={isMobile ? 104 : 136} height="16" rx="3" fill="#450a0a" fillOpacity={0.95} stroke="#ef4444" strokeWidth="1" />
-                              <text x={Math.min(chartRight - (isMobile ? 108 : 140), sweepX + 6) + 5} y={Math.max(chartTop + 2, Math.min(chartBottom - 19, getY(effectiveSlPrice) - 17)) + 11.5} fill="#fca5a5" fontSize={isMobile ? "7.5" : "8.8"} fontFamily="monospace" fontWeight="900">
-                                🛡️ SL SWEEP GUARD
-                              </text>
-                            </g>
-                          )}
-                          {showTpLevel && hasDistinctTp1Ui && s4Pass && (
-                            <g>
-                              <rect x={Math.min(chartRight - (isMobile ? 116 : 162), chochX + 6)} y={getY(effectiveTp1Price) + 20 > chartBottom ? Math.max(chartTop + 2, getY(effectiveTp1Price) - 18) : getY(effectiveTp1Price) + 3} width={isMobile ? 112 : 158} height="16" rx="3" fill="#065f46" fillOpacity={0.95} stroke="#34d399" strokeWidth="1" />
-                              <text x={Math.min(chartRight - (isMobile ? 116 : 162), chochX + 6) + 5} y={(getY(effectiveTp1Price) + 20 > chartBottom ? Math.max(chartTop + 2, getY(effectiveTp1Price) - 18) : getY(effectiveTp1Price) + 3) + 11.5} fill="#a7f3d0" fontSize={isMobile ? "7.2" : "8.5"} fontFamily="monospace" fontWeight="900">
-                                🎯 TP1 (50% · {effectiveRrr1}R)
-                              </text>
-                            </g>
+                            <circle cx={sweepX} cy={getY(effectiveSlPrice)} r="3.2" fill="#ef4444" stroke="#ffffff" strokeWidth="1" />
                           )}
                           {showTpLevel && effectiveTpPrice > 0 && s4Pass && (
-                            <g>
-                              <circle cx={chochX} cy={getY(effectiveTpPrice)} r="3.4" fill="#10b981" stroke="#ffffff" strokeWidth="1" />
-                              <rect x={Math.min(chartRight - (isMobile ? 122 : 176), chochX + 6)} y={getY(effectiveTpPrice) + 22 > chartBottom ? Math.max(chartTop + 2, getY(effectiveTpPrice) - 20) : getY(effectiveTpPrice) + 3} width={isMobile ? 118 : 172} height="16.5" rx="3" fill="#064e3b" fillOpacity={0.95} stroke="#10b981" strokeWidth="1" />
-                              <text x={Math.min(chartRight - (isMobile ? 122 : 176), chochX + 6) + 5} y={(getY(effectiveTpPrice) + 22 > chartBottom ? Math.max(chartTop + 2, getY(effectiveTpPrice) - 20) : getY(effectiveTpPrice) + 3) + 11.8} fill="#6ee7b7" fontSize={isMobile ? "7.4" : "8.8"} fontFamily="monospace" fontWeight="900">
-                                🚀 {hasDistinctTp1Ui ? `TP2 (RUNNER · ${effectiveRrr}R)` : `M15 TP (${effectiveRrr}R)`}
-                              </text>
-                            </g>
+                            <circle cx={chochX} cy={getY(effectiveTpPrice)} r="3.2" fill="#10b981" stroke="#ffffff" strokeWidth="1" />
                           )}
                         </g>
                       );
