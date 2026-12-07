@@ -66,7 +66,7 @@ export default function Backtest() {
   const [initialBalance, setInitialBalance] = useState("10000");
   const [leverage, setLeverage] = useState("5");
   const [riskPercent, setRiskPercent] = useState("1.0");
-  const [maxMarginPct, setMaxMarginPct] = useState("80");
+  const [maxMarginPct, setMaxMarginPct] = useState("78");
   const [maxSlPct, setMaxSlPct] = useState("1.2");
   const [minRrr, setMinRrr] = useState("1.35");
   const [days, setDays] = useState("14");
@@ -81,12 +81,12 @@ export default function Backtest() {
       setInitialBalance("10000");
       setRiskPercent("1.0");
       setLeverage("5");
-      setMaxMarginPct("80");
+      setMaxMarginPct("78");
     } else {
       setInitialBalance(bal || "100");
       setRiskPercent(bal === "300" ? "2.0" : "3.0");
       setLeverage("5");
-      setMaxMarginPct("100");
+      setMaxMarginPct("78");
     }
   };
 
@@ -102,7 +102,7 @@ export default function Backtest() {
           initialBalance: parseFloat(initialBalance) || 10000,
           leverage: parseInt(leverage, 10) || 5,
           riskPercent: parseFloat(riskPercent) || 1.0,
-          maxMarginPct: Math.min(accountMode === "PERSONAL" ? 100 : 80, parseFloat(maxMarginPct) || (accountMode === "PERSONAL" ? 100 : 80)),
+          maxMarginPct: Math.min(78, Math.max(5, parseFloat(maxMarginPct) || 78)),
           maxSlPct: parseFloat(maxSlPct) || 1.2,
           minRrr: parseFloat(minRrr) || 1.35,
           days: parseInt(days, 10) || 14,
@@ -134,7 +134,7 @@ export default function Backtest() {
           Crypto Futures Pure Institutional SMC Backtester
         </h2>
         <p className="text-sm text-muted-foreground">
-          Zero lookahead M15 + M5 + M1 LTF Binance Futures simulation · Test Top 10 coins OR search any Binance perpetual
+          Zero lookahead M15 Bias + M5 Entry Binance Futures simulation · Test Top 10 coins OR search any Binance perpetual
         </p>
       </div>
 
@@ -145,7 +145,7 @@ export default function Backtest() {
             Strategy &amp; Capital Configuration
           </CardTitle>
           <CardDescription className="text-xs">
-            S1 M15 Bias → S2 M5 Sweep → S3 M5/M1 CHoCH → S4 Displacement FVG → S5 Closed Retest → S6 Rejection → S7 M15 Equilibrium → S8 Sweep SL → S9 Opposing M15 Liquidity TP
+            S1 M15 Bias → S2 M5 Sweep → S3 M5 CHoCH → S4 M5 Displacement FVG/OB → S5 Closed Retest (OTE) → S6 M5 Rejection → S7 Dual M15 Liquidity TP
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">

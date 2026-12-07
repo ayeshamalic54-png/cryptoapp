@@ -5,7 +5,7 @@
  *   - Binance Futures Testnet / Mainnet HMAC-SHA256 signed requests + server time sync
  *   - Top 10 volatile coins + custom pinned coin M15+M5+M1 Pure SMC/ICT scanning (Fib OTE + OB/FVG POI)
  *   - Dual Account Mode: Blue Guardian Prop Firm vs Personal ($50/$100/$300+ USDT)
- *   - Strict <= 80% Max Margin Cap (Prop) / <= 100% (Personal) + Binance MIN_NOTIONAL safety check
+ *   - Strict <= 78% Max Margin Cap (Forex Parity) + Binance MIN_NOTIONAL safety check
  *   - 2-Stage Dual Structural Targets: 50% Limit TP1 + 50% Runner TAKE_PROFIT_MARKET TP2 + Fee-Neutral BE (+0.05%)
  *   - Live position sync, closed UserTrades reconciliation & Rich USDT Discord Signal Alerts
  */
@@ -407,24 +407,24 @@ export function calculateFuturesQty(
   riskPct: number,
   leverage: number,
   maxMarginPct: number,
-  accountMode: string
+  accountMode: string,
+  availBalance?: number
 ): { qty: number; marginPct: number; marginUsed: number; riskUsdt: number; error?: string } {
   const isPersonal = accountMode.toUpperCase() === "PERSONAL";
-  // Prop Firm strictly <= 80%; Personal uses up to 100% (reserving 1.5% cushion only for Binance open/close fees so -2019 never triggers)
-  const capMarginPct = isPersonal
-    ? Math.min(98.5, Math.max(5, maxMarginPct || 100))
-    : Math.min(80, Math.max(5, maxMarginPct || 80));
+  // Enforce strict <= 78% capital/margin ceiling on all modes (mirrors Forex acc.margin_free * 0.78)
+  const capMarginPct = Math.min(78, Math.max(5, maxMarginPct || 78));
   const effLev = Math.max(1, Math.min(50, leverage || 5));
   const effRiskPct = !isPersonal ? Math.min(riskPct, 1.75) : riskPct;
   const slDist = Math.abs(entryPrice - slPrice);
-  if (entryPrice <= 0 || slDist <= 0 || equity <= 0) {
+  const capitalPool = availBalance && availBalance > 0 ? Math.min(equity, availBalance) : equity;
+  if (entryPrice <= 0 || slDist <= 0 || equity <= 0 || capitalPool <= 0) {
     return { qty: 0, marginPct: 0, marginUsed: 0, riskUsdt: 0, error: "Invalid entry/SL/equity" };
   }
 
   const riskBudget = equity * (effRiskPct / 100);
   const effSlDist = computeFeeAdjustedRiskDist(entryPrice, slDist);
   const rawQtyRisk = riskBudget / effSlDist;
-  const maxNotional = equity * (capMarginPct / 100) * effLev;
+  const maxNotional = capitalPool * (capMarginPct / 100) * effLev;
   const maxQtyMargin = maxNotional / entryPrice;
   let qty = quantizeStep(Math.min(rawQtyRisk, maxQtyMargin), filter.stepSize, false);
   let notional = qty * entryPrice;
@@ -1113,6 +1113,7 @@ async function runFastCycle() {
 
     const credsPresent = hasApiCreds();
     let equity = Number(botRow.equity ?? 0);
+    let avail = equity;
     let positions: any[] = [];
     let binanceStatusCode = 200;
     let totalUnrealizedProfit = 0;
@@ -1123,6 +1124,7 @@ async function runFastCycle() {
       binanceStatusCode = snap.statusCode;
       if (snap.statusCode === 200) {
         equity = snap.equity;
+        avail = snap.avail;
         positions = snap.positions;
         totalUnrealizedProfit = snap.totalUnrealizedProfit;
         if (!didInitialLedgerReconcile) {
@@ -1211,14 +1213,22 @@ async function runFastCycle() {
             const tRes = await fetch(`${getBaseUrl()}/fapi/v1/ticker/bookTicker?symbol=${sym}`, { signal: AbortSignal.timeout(5000) });
             const td = (await tRes.json()) as any;
             const entryP = (Number(td.bidPrice) + Number(td.askPrice)) * 0.5;
-            const slFrac = Number(cmd.sl_pips || 1.2) / 100;
-            const tpFrac = Number(cmd.tp_pips || 2.4) / 100;
-            const slP = dir === "BUY" ? entryP * (1 - slFrac) : entryP * (1 + slFrac);
-            const tpP = dir === "BUY" ? entryP * (1 + tpFrac) : entryP * (1 - tpFrac);
-            const ex = await executeSingleFuturesOrder(sym, dir, Number(cmd.lots), entryP, slP, tpP, cfgLev, String(cmd.comment || "MANUAL_FUTURES"));
-            if (!ex.ok) {
+            const manualCapPct = Math.min(78, Math.max(5, Number((botRow as any).max_margin_pct ?? 78)));
+            const capPool = avail > 0 ? Math.min(equity, avail) : equity;
+            const manualMarginNeed = (Number(cmd.lots) * entryP) / Math.max(1, cfgLev);
+            if (capPool > 0 && manualMarginNeed > capPool * (manualCapPct / 100)) {
               status = "FAILED";
-              errMsg = ex.error || "Order rejected";
+              errMsg = `Margin $${manualMarginNeed.toFixed(2)} exceeds ${manualCapPct}% capital cap ($${(capPool * (manualCapPct / 100)).toFixed(2)})`;
+            } else {
+              const slFrac = Number(cmd.sl_pips || 1.2) / 100;
+              const tpFrac = Number(cmd.tp_pips || 2.4) / 100;
+              const slP = dir === "BUY" ? entryP * (1 - slFrac) : entryP * (1 + slFrac);
+              const tpP = dir === "BUY" ? entryP * (1 + tpFrac) : entryP * (1 - tpFrac);
+              const ex = await executeSingleFuturesOrder(sym, dir, Number(cmd.lots), entryP, slP, tpP, cfgLev, String(cmd.comment || "MANUAL_FUTURES"));
+              if (!ex.ok) {
+                status = "FAILED";
+                errMsg = ex.error || "Order rejected";
+              }
             }
           }
         } catch (e: any) {
@@ -1436,7 +1446,7 @@ export async function evaluateAndPersistSymbolSmc(
   leverage: number,
   openTradeMap?: Map<string, { side: string; isSmc: boolean }>,
   activeSym?: string,
-  m1LtfEnabled = true
+  m1LtfEnabled = false
 ): Promise<{ sym: string; evalRes: ReturnType<typeof analyzeLiveSmcTelemetry> } | null> {
   const sym = await resolveLiveBinanceSymbol(rawSym);
   const [m5, m15] = await Promise.all([
@@ -1580,13 +1590,10 @@ async function runSmcScanCycle() {
     const leverage = Number(botRow.leverage ?? 5);
     const riskPct = Number(botRow.risk_percent ?? 1.0);
     const accountMode = String(botRow.account_mode || "PROP_FIRM").toUpperCase();
-    const maxMarginPct =
-      accountMode === "PERSONAL"
-        ? Math.min(100, Number(botRow.max_margin_pct ?? 100))
-        : Math.min(80, Number(botRow.max_margin_pct ?? 80));
+    const maxMarginPct = Math.min(78, Math.max(5, Number(botRow.max_margin_pct ?? 78)));
     const autoExec = Boolean(botRow.auto_execute ?? true);
     const isRunning = Boolean(botRow.is_bot_running ?? true);
-    const m1LtfEnabled = Boolean((botRow as any).m1_ltf_enabled ?? true);
+    const m1LtfEnabled = Boolean((botRow as any).m1_ltf_enabled ?? false);
 
     const openTradeRows = (
       await db.execute(sql`SELECT UPPER(symbol) AS sym, order_type, comment FROM trades WHERE status='OPEN'`)
@@ -1788,16 +1795,18 @@ async function runSmcScanCycle() {
       const lastCd = tradeCooldown.get(sym) || 0;
       if (Date.now() - lastCd < 180_000) continue;
 
+      const liveEq = snap.equity > 0 ? snap.equity : equity;
       const filter = await getSymbolFilters(sym);
       const sized = calculateFuturesQty(
         filter,
         evalRes.livePrice,
         evalRes.slPrice,
-        equity,
+        liveEq,
         riskPct,
         leverage,
         maxMarginPct,
-        accountMode
+        accountMode,
+        snap.avail
       );
       if (sized.qty <= 0) {
         logger.info({ sym, err: sized.error }, "SMC sizing skipped");

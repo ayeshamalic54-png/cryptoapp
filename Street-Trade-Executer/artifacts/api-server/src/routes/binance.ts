@@ -298,7 +298,7 @@ router.get("/binance/klines", async (req, res) => {
       Number(botRow?.leverage ?? 5),
       1.35,
       m1Res.bars,
-      Boolean(botRow?.m1LtfEnabled ?? true)
+      Boolean(botRow?.m1LtfEnabled ?? false)
     );
     return res.json({ ...live, resolvedSymbol: m5Res.resolvedSymbol, marketType: m5Res.marketType });
   } catch (err) {

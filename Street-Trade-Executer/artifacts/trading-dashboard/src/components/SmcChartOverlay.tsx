@@ -27,6 +27,7 @@ interface SmcChartOverlayProps {
   leverage?: number;
   marketType?: "FUTURES" | "SPOT";
   telemetryLoading?: boolean;
+  m1LtfEnabled?: boolean;
 }
 
 let tvScriptLoadingPromise: Promise<void> | null = null;
@@ -126,6 +127,7 @@ export function SmcChartOverlay({
   leverage = 5,
   marketType = "FUTURES",
   telemetryLoading = false,
+  m1LtfEnabled = false,
 }: SmcChartOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState<number>(0);
@@ -188,22 +190,23 @@ export function SmcChartOverlay({
 
   const hasM1Candles = Array.isArray(parsedBounds?.candles_m1) && parsedBounds.candles_m1.length >= 8;
   const isM1Active = Boolean(
-    parsedBounds?.execution_mode === "M1_LTF" ||
-      parsedBounds?.m1_active ||
-      chochStatus.includes("M1") ||
-      fvgStatus.includes("M1") ||
-      s6Status.includes("M1")
+    m1LtfEnabled &&
+      (parsedBounds?.execution_mode === "M1_LTF" ||
+        parsedBounds?.m1_active ||
+        chochStatus.includes("M1") ||
+        fvgStatus.includes("M1") ||
+        s6Status.includes("M1"))
   );
-  const wantM1 = chartTf === "M1" && hasM1Candles;
-  const showM1Mode = isM1Active || wantM1;
+  const wantM1 = Boolean(m1LtfEnabled && chartTf === "M1" && hasM1Candles);
+  const showM1Mode = Boolean(m1LtfEnabled && (isM1Active || wantM1));
 
   useEffect(() => {
-    const tfKey = `${symbol}:${isM1Active && hasM1Candles ? "M1" : "M5"}`;
+    const tfKey = `${symbol}:${m1LtfEnabled && isM1Active && hasM1Candles ? "M1" : "M5"}`;
     if (lastAutoTfKeyRef.current !== tfKey) {
       lastAutoTfKeyRef.current = tfKey;
-      setChartTf(isM1Active && hasM1Candles ? "M1" : "M5");
+      setChartTf(m1LtfEnabled && isM1Active && hasM1Candles ? "M1" : "M5");
     }
-  }, [symbol, isM1Active, hasM1Candles]);
+  }, [symbol, m1LtfEnabled, isM1Active, hasM1Candles]);
 
   const isPassText = (val: string) =>
     typeof val === "string" && (val.includes("PASS") || val.includes("🟢"));
@@ -1301,23 +1304,25 @@ export function SmcChartOverlay({
           <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-1 gap-1">
             <Button
               size="sm"
-              variant={chartTf === "M5" ? "default" : "ghost"}
-              className={cn("h-7 px-2.5 text-[11px] font-mono font-bold", chartTf === "M5" ? "bg-cyan-600 text-white" : "text-zinc-300")}
+              variant={chartTf === "M5" || !m1LtfEnabled ? "default" : "ghost"}
+              className={cn("h-7 px-2.5 text-[11px] font-mono font-bold", (chartTf === "M5" || !m1LtfEnabled) ? "bg-cyan-600 text-white" : "text-zinc-300")}
               onClick={() => setChartTf("M5")}
             >
-              M5
+              M5 {!m1LtfEnabled && "(M15 Bias)"}
             </Button>
-            <Button
-              size="sm"
-              variant={chartTf === "M1" ? "default" : "ghost"}
-              disabled={activeTab === "smc" && !hasM1Candles}
-              title={hasM1Candles ? "View M1 LTF Execution Refinement Candles" : "M1 LTF candles load when S1+S2 pass or coin is pinned"}
-              className={cn("h-7 px-2.5 text-[11px] font-mono font-bold gap-1", chartTf === "M1" ? "bg-violet-600 text-white" : "text-zinc-300")}
-              onClick={() => setChartTf("M1")}
-            >
-              M1
-              {isM1Active && <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />}
-            </Button>
+            {m1LtfEnabled && (
+              <Button
+                size="sm"
+                variant={chartTf === "M1" ? "default" : "ghost"}
+                disabled={activeTab === "smc" && !hasM1Candles}
+                title={hasM1Candles ? "View M1 LTF Execution Refinement Candles" : "M1 LTF candles load when S1+S2 pass or coin is pinned"}
+                className={cn("h-7 px-2.5 text-[11px] font-mono font-bold gap-1", chartTf === "M1" ? "bg-violet-600 text-white" : "text-zinc-300")}
+                onClick={() => setChartTf("M1")}
+              >
+                M1
+                {isM1Active && <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />}
+              </Button>
+            )}
           </div>
           {activeTab === "smc" && (
             <div className="flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 rounded-lg p-1">
@@ -1528,7 +1533,7 @@ export function SmcChartOverlay({
         </div>
 
         {activeTab === "tv" ? (
-          <TradingViewEmbedded key={`${symbol}_${chartTf}`} symbol={symbol} marketType={marketType} interval={chartTf === "M1" ? "1" : "5"} />
+          <TradingViewEmbedded key={`${symbol}_${m1LtfEnabled && chartTf === "M1" ? "M1" : "M5"}`} symbol={symbol} marketType={marketType} interval={m1LtfEnabled && chartTf === "M1" ? "1" : "5"} />
         ) : (
           <>
             <div className="relative w-full h-[410px] sm:h-[475px] touch-pan-y">
@@ -1537,7 +1542,7 @@ export function SmcChartOverlay({
                   <Activity className={cn("h-5 w-5 text-cyan-400", telemetryLoading && "animate-spin")} />
                   <span>
                     {telemetryLoading
-                      ? `Fetching live Binance M5/M1 candles for ${symbol}...`
+                      ? `Fetching live Binance M5 candles for ${symbol}...`
                       : `Waiting for live Binance M5 bars for ${symbol} — try TradingView Live tab or reselect coin.`}
                   </span>
                 </div>

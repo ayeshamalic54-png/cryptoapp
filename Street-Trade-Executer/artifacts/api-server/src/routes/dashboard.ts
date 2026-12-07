@@ -161,10 +161,7 @@ router.get("/dashboard", async (req, res) => {
       accountMode: String(botState?.accountMode ?? "PROP_FIRM"),
       leverage: Number(botState?.leverage ?? 5),
       riskPercent: Number(botState?.riskPercent ?? 1.0),
-      maxMarginPct:
-        String(botState?.accountMode ?? "PROP_FIRM").toUpperCase() === "PERSONAL"
-          ? Math.min(100, Number(botState?.maxMarginPct ?? 100))
-          : Math.min(80, Number(botState?.maxMarginPct ?? 80)),
+      maxMarginPct: Math.min(78, Math.max(5, Number(botState?.maxMarginPct ?? 78))),
       maxSlPct: Number(botState?.maxSlPct ?? 1.2),
       haltDrawdownLimit: Number(botState?.haltDrawdownLimit ?? 3.5),
       maxDrawdownLimit: Number(botState?.maxDrawdownLimit ?? 4.0),
@@ -176,7 +173,7 @@ router.get("/dashboard", async (req, res) => {
       session2StartHour: Number(botState?.session2StartHour ?? 18),
       session2EndHour: Number(botState?.session2EndHour ?? 22),
       isBotRunning: Boolean(botState?.isBotRunning ?? true),
-      m1LtfEnabled: Boolean((botState as any)?.m1LtfEnabled ?? true),
+      m1LtfEnabled: Boolean((botState as any)?.m1LtfEnabled ?? false),
       activePositions: openPositions,
       recentTrades: recentClosedTrades,
       activeZones,
@@ -282,7 +279,7 @@ router.get("/smc_telemetry", async (req, res) => {
       }
 
       const botRow = (await db.select().from(botStateTable).limit(1))[0];
-      const m1Enabled = Boolean((botRow as any)?.m1LtfEnabled ?? true);
+      const m1Enabled = Boolean((botRow as any)?.m1LtfEnabled ?? false);
       const live = analyzeLiveSmcTelemetry(
         m5Res.resolvedSymbol,
         m5Res.bars,

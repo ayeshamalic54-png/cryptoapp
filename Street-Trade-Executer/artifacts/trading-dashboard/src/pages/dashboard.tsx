@@ -142,7 +142,7 @@ export default function Dashboard() {
     maxEquityPeak = 10000,
     accountMode = "PROP_FIRM",
     leverage = 5,
-    maxMarginPct = 80,
+    maxMarginPct = 78,
     riskPercent = 1.0,
     haltDrawdownLimit = 3.5,
     maxDrawdownLimit = 4.0,
@@ -329,10 +329,10 @@ export default function Dashboard() {
             {accountMode === "PERSONAL" ? `PERSONAL FUND (${leverage}x · ${riskPercent}% Risk)` : `PROP FIRM · BLUE GUARDIAN (${leverage}x)`}
           </Badge>
           <Badge variant="outline" className="font-mono text-[10px] bg-emerald-500/10 text-emerald-300 border-emerald-500/30">
-            CAP: ≤ {accountMode === "PERSONAL" ? Math.min(100, maxMarginPct) : Math.min(80, maxMarginPct)}% MARGIN
+            CAP: ≤ {Math.min(78, maxMarginPct)}% CAPITAL
           </Badge>
-          <Badge variant="outline" className={cn("font-mono text-[10px]", (dashboard as any)?.m1LtfEnabled !== false ? "bg-violet-500/15 text-violet-300 border-violet-500/40" : "bg-cyan-500/15 text-cyan-300 border-cyan-500/40")}>
-            {(dashboard as any)?.m1LtfEnabled !== false ? "⚡ 6-COND M1 LTF + M5" : "🟢 7-COND M5 STRICT"}
+          <Badge variant="outline" className={cn("font-mono text-[10px]", Boolean((dashboard as any)?.m1LtfEnabled ?? false) ? "bg-violet-500/15 text-violet-300 border-violet-500/40" : "bg-cyan-500/15 text-cyan-300 border-cyan-500/40")}>
+            {Boolean((dashboard as any)?.m1LtfEnabled ?? false) ? "⚡ 6-COND M1 LTF + M5" : "🟢 7-COND M5 STRICT"}
           </Badge>
         </div>
 
@@ -529,6 +529,7 @@ export default function Dashboard() {
           leverage={leverage}
           marketType={onDemandSmc?.marketType ?? "FUTURES"}
           telemetryLoading={onDemandLoading && !liveHasCandles && !dbHasCandles}
+          m1LtfEnabled={Boolean((dashboard as any)?.m1LtfEnabled ?? false)}
         />
 
         {/* OPTIONAL SESSION TIME GUARD (DEFAULT OFF = 24/7) */}
@@ -549,7 +550,7 @@ export default function Dashboard() {
             <CardContent>
               {activePositions.length === 0 ? (
                 <div className="text-sm text-muted-foreground py-8 text-center border border-dashed border-border rounded font-mono">
-                  No open Binance Futures position — scanning Top 10 coins for Pure M1/M5 SMC Confluence
+                  No open Binance Futures position — scanning Top 10 coins for Pure M5 SMC Confluence (M15 Bias)
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -660,7 +661,7 @@ export default function Dashboard() {
                 {currentLivePrice > 0 && (
                   <div className="flex justify-between text-[10px] font-mono text-zinc-400 px-1">
                     <span>Notional: ${manualNotional.toFixed(2)}</span>
-                    <span className={manualMarginPct > 80 ? "text-rose-400 font-bold" : "text-emerald-400"}>
+                    <span className={manualMarginPct > 78 ? "text-rose-400 font-bold" : "text-emerald-400"}>
                       Margin ({leverage}x): ${manualMarginUsed.toFixed(2)} ({manualMarginPct.toFixed(1)}%)
                     </span>
                   </div>

@@ -83,13 +83,13 @@ router.post("/backtest", async (req, res) => {
     );
     const riskPercent = Math.min(15, Math.max(0.2, Number(body.riskPercent ?? (accountMode === "PROP_FIRM" ? 1.0 : 2.5)) || 1.0));
     const leverage = Math.min(50, Math.max(1, Math.round(Number(body.leverage ?? 5) || 5)));
-    const capMax = accountMode === "PERSONAL" ? 100 : 80;
-    const maxMarginPct = Math.min(capMax, Math.max(10, Number(body.maxMarginPct ?? capMax) || capMax));
+    const capMax = 78;
+    const maxMarginPct = Math.min(capMax, Math.max(5, Number(body.maxMarginPct ?? capMax) || capMax));
     const maxSlPct = Math.min(10, Math.max(0.3, Number(body.maxSlPct ?? 1.2) || 1.2));
     const minRrr = Math.min(3.5, Math.max(1.2, Number(body.minRrr ?? 1.35) || 1.35));
     const sessionFilterEnabled = body.sessionFilterEnabled !== undefined ? Boolean(body.sessionFilterEnabled) : false;
     const breakevenEnabled = body.breakevenEnabled !== undefined ? Boolean(body.breakevenEnabled) : true;
-    const m1LtfEnabled = body.m1LtfEnabled !== undefined ? Boolean(body.m1LtfEnabled) : true;
+    const m1LtfEnabled = body.m1LtfEnabled !== undefined ? Boolean(body.m1LtfEnabled) : false;
 
     const endMs = Date.now();
     const startMs = endMs - days * 86_400_000;

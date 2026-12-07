@@ -169,7 +169,7 @@ export default function Signals() {
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-zinc-300 mt-0.5">
-            6-Condition M1 LTF &amp; 7-Condition M5 SMC · Fib ≥50% OTE · OB/FVG POI · Dual M15 Targets (TP1 + TP2) · 100% USDT
+            7-Condition M5 SMC (M15 Bias &amp; Targets) · Fib ≥50% OTE · OB/FVG POI · Dual M15 Targets (TP1 + TP2) · 100% USDT
           </p>
         </div>
         <div className="flex items-center gap-2">

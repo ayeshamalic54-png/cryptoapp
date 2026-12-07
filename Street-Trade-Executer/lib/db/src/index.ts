@@ -52,7 +52,7 @@ export const botStateTable = pgTable("bot_state", {
   accountMode: varchar("account_mode", { length: 20 }).default("PROP_FIRM"),
   leverage: integer("leverage").default(5),
   riskPercent: numeric("risk_percent", { precision: 5, scale: 2 }).default("1.00"),
-  maxMarginPct: numeric("max_margin_pct", { precision: 5, scale: 2 }).default("80.00"),
+  maxMarginPct: numeric("max_margin_pct", { precision: 5, scale: 2 }).default("78.00"),
   maxSlPct: numeric("max_sl_pct", { precision: 5, scale: 2 }).default("1.20"),
   haltDrawdownLimit: numeric("halt_drawdown_limit", { precision: 5, scale: 2 }).default("3.50"),
   maxDrawdownLimit: numeric("max_drawdown_limit", { precision: 5, scale: 2 }).default("4.00"),
@@ -64,7 +64,7 @@ export const botStateTable = pgTable("bot_state", {
   session2StartHour: numeric("session2_start_hour", { precision: 4, scale: 2 }).default("18.00"),
   session2EndHour: numeric("session2_end_hour", { precision: 4, scale: 2 }).default("22.00"),
   isBotRunning: boolean("is_bot_running").default(true),
-  m1LtfEnabled: boolean("m1_ltf_enabled").default(true),
+  m1LtfEnabled: boolean("m1_ltf_enabled").default(false),
   metricsResetAt: timestamp("metrics_reset_at"),
   favoritePairs: text("favorite_pairs").default("[]"),
 });

@@ -5,7 +5,7 @@
  *   - Supports both LONG (BUY) and SHORT (SELL) Futures setups
  *   - Fib 50%+ OTE Discount/Premium Pullback Gate + OB/FVG Confluence POI + FVG-Refined SL Rescue
  *   - Dual M15 Structural Targets: TP1 (50% Partial Book) + TP2 (50% Final Runner up to 4.50R)
- *   - Enforces <= 80% Max Margin Cap (Prop) / <= 100% (Personal) + Fee-Neutral Breakeven (+0.05%)
+ *   - Enforces <= 78% Max Margin Cap (Forex Parity) + Fee-Neutral Breakeven (+0.05%)
  */
 
 export interface OhlcBar {
@@ -1686,7 +1686,7 @@ export function analyzeLiveSmcTelemetry(
   leverage = 5,
   minTargetRrr = 1.35,
   m1Bars?: OhlcBar[],
-  m1LtfEnabled = true
+  m1LtfEnabled = false
 ) {
   const symUpper = resolveBinanceSymbol(symbol);
   if (!m5Bars.length || !m15Bars.length) {
@@ -2097,8 +2097,7 @@ function sizeSimCryptoPosition(
 ): { qty: number; marginUsed: number; marginPct: number } {
   const slDist = Math.abs(entryPrice - slPrice);
   if (entryPrice <= 0 || slDist <= 0 || balance <= 0) return { qty: 0, marginUsed: 0, marginPct: 0 };
-  const capMarginPct =
-    accountMode === "PERSONAL" ? Math.min(98.5, Math.max(5, maxMarginPct)) : Math.min(80, Math.max(5, maxMarginPct));
+  const capMarginPct = Math.min(78, Math.max(5, maxMarginPct || 78));
   const effRiskPct = accountMode === "PROP_FIRM" ? Math.min(riskPercent, 1.75) : riskPercent;
   const riskUsd = balance * (effRiskPct / 100);
   const effSlRisk = computeFeeAdjustedRiskDist(entryPrice, slDist);
@@ -2132,7 +2131,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
     minRrr,
     sessionFilterEnabled,
     breakevenEnabled,
-    m1LtfEnabled = true,
+    m1LtfEnabled = false,
   } = params;
 
   const binSym = resolveBinanceSymbol(symbol);
@@ -2465,7 +2464,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
     symbol: binSym,
     accountMode,
     leverage,
-    maxMarginPct: accountMode === "PERSONAL" ? Math.min(100, maxMarginPct) : Math.min(80, maxMarginPct),
+    maxMarginPct: Math.min(78, maxMarginPct),
     executionMode: useM1Hybrid ? "M15 + M5 + M1 LTF" : "M15 + M5 Strict",
     m1TradesCount,
     m5TradesCount,

@@ -46,10 +46,7 @@ function serializeConfig(state: any) {
     accountMode: accMode,
     leverage: Number(state?.leverage ?? 5),
     riskPercent: Number(state?.riskPercent ?? (accMode === "PROP_FIRM" ? 1.0 : 2.5)),
-    maxMarginPct:
-      accMode === "PERSONAL"
-        ? Math.min(100, Number(state?.maxMarginPct ?? 100.0))
-        : Math.min(80, Number(state?.maxMarginPct ?? 80.0)),
+    maxMarginPct: Math.min(78, Math.max(5, Number(state?.maxMarginPct ?? 78.0))),
     maxSlPct: Number(state?.maxSlPct ?? 1.2),
     haltDrawdownLimit: Number(state?.haltDrawdownLimit ?? 3.5),
     maxDrawdownLimit: Number(state?.maxDrawdownLimit ?? 4.0),
@@ -61,7 +58,7 @@ function serializeConfig(state: any) {
     session2StartHour: Number(state?.session2StartHour ?? 18.0),
     session2EndHour: Number(state?.session2EndHour ?? 22.0),
     isBotRunning: Boolean(state?.isBotRunning ?? true),
-    m1LtfEnabled: Boolean(state?.m1LtfEnabled ?? true),
+    m1LtfEnabled: Boolean(state?.m1LtfEnabled ?? false),
     favoritePairs: parseFavoritePairs(state?.favoritePairs),
   };
 }
@@ -90,9 +87,9 @@ router.post("/config", async (req, res) => {
     const accMode = (d.accountMode ?? (currRow?.accountMode as "PROP_FIRM" | "PERSONAL") ?? "PROP_FIRM").toUpperCase();
     const leverage = Math.max(1, Math.min(50, Math.round(Number(d.leverage ?? currRow?.leverage ?? 5))));
     const riskPercent = Math.max(0.1, Math.min(20, Number(d.riskPercent ?? currRow?.riskPercent ?? (accMode === "PROP_FIRM" ? 1.0 : 2.5))));
-    // Prop Firm strictly <= 80% max margin cap; Personal Futures allows up to 100% full capital usage
-    const capMax = accMode === "PERSONAL" ? 100 : 80;
-    const defaultMarginCap = accMode === "PERSONAL" ? 100 : 80;
+    // Strictly <= 78% max capital/margin cap across Crypto (matches Forex 78% margin safety guard)
+    const capMax = 78;
+    const defaultMarginCap = 78;
     const maxMarginPct = Math.max(5, Math.min(capMax, Number(d.maxMarginPct ?? currRow?.maxMarginPct ?? defaultMarginCap)));
     const maxSlPct = Math.max(0.2, Math.min(10, Number(d.maxSlPct ?? d.slPips ?? currRow?.maxSlPct ?? 1.2)));
     const haltDD = Math.max(0.5, Math.min(15, Number(d.haltDrawdownLimit ?? currRow?.haltDrawdownLimit ?? 3.5)));
@@ -111,7 +108,7 @@ router.post("/config", async (req, res) => {
     const sg2Enabled = d.session2Enabled ?? Boolean(currRow?.session2Enabled ?? true);
     const sg2Start = parseSessionHour(d.session2StartHour, Number(currRow?.session2StartHour ?? 18.0));
     const sg2End = parseSessionHour(d.session2EndHour, Number(currRow?.session2EndHour ?? 22.0));
-    const m1LtfEnabled = (d as any).m1LtfEnabled !== undefined ? Boolean((d as any).m1LtfEnabled) : Boolean((currRow as any)?.m1LtfEnabled ?? true);
+    const m1LtfEnabled = (d as any).m1LtfEnabled !== undefined ? Boolean((d as any).m1LtfEnabled) : Boolean((currRow as any)?.m1LtfEnabled ?? false);
 
     await db.execute(
       sql`INSERT INTO bot_state (
@@ -200,7 +197,7 @@ router.post("/config", async (req, res) => {
 
     const updated = (await db.select().from(botStateTable).limit(1))[0];
     void syncLeverageAcrossCoins(leverage, activeSym);
-    await evaluateAndPersistSymbolSmc(activeSym, maxSlPct, leverage, undefined, activeSym, Boolean((updated as any)?.m1LtfEnabled ?? true));
+    await evaluateAndPersistSymbolSmc(activeSym, maxSlPct, leverage, undefined, activeSym, Boolean((updated as any)?.m1LtfEnabled ?? false));
     return res.json(serializeConfig(updated));
   } catch (err) {
     req.log.error({ err }, "Failed to update config");
@@ -242,7 +239,7 @@ router.post("/favorites/toggle", async (req, res) => {
     const maxSlPct = Number(row?.maxSlPct ?? 1.2);
     const leverage = Number(row?.leverage ?? 5);
     const activeSym = await resolveLiveBinanceSymbol(String(row?.activePair ?? "BTCUSDT"));
-    const m1LtfEnabled = Boolean((row as any)?.m1LtfEnabled ?? true);
+    const m1LtfEnabled = Boolean((row as any)?.m1LtfEnabled ?? false);
 
     let evalOut: any = null;
     if (shouldAdd) {
@@ -358,8 +355,8 @@ router.post("/discord/test", async (req, res) => {
     const accMode = String(state?.accountMode ?? "PROP_FIRM").toUpperCase();
     const leverage = Math.max(1, Number(state?.leverage ?? 5) || 5);
     const riskPct = Math.max(0.1, Number(state?.riskPercent ?? 1.0) || 1.0);
-    const capMax = accMode === "PERSONAL" ? 100 : 80;
-    const maxMarginPct = Math.min(capMax, Math.max(10, Number(state?.maxMarginPct ?? capMax) || capMax));
+    const capMax = 78;
+    const maxMarginPct = Math.min(capMax, Math.max(5, Number(state?.maxMarginPct ?? capMax) || capMax));
     const equity = Math.max(50, Number(state?.equity ?? state?.initialBalance ?? 10000) || 10000);
 
     const klines = await fetchBinanceKlines(sym, "5m", 5);
@@ -378,7 +375,7 @@ router.post("/discord/test", async (req, res) => {
     const notional = qty * entryPrice;
     const marginUsed = notional / leverage;
     const marginPct = Math.min(maxMarginPct, equity > 0 ? (marginUsed / equity) * 100 : 0);
-    const execMode = Boolean((state as any)?.m1LtfEnabled ?? true) ? "M1_LTF" : "M5_STRICT";
+    const execMode = Boolean((state as any)?.m1LtfEnabled ?? false) ? "M1_LTF" : "M5_STRICT";
 
     const result = await sendDiscordCryptoSignalAlert({
       action: "BUY",
@@ -450,7 +447,7 @@ router.post("/toggle-m1-ltf", async (req, res) => {
   try {
     const raw = req.body?.m1LtfEnabled ?? req.body?.enabled;
     const curr = (await db.select().from(botStateTable).limit(1))[0] as any;
-    const enabled = typeof raw === "boolean" ? raw : !Boolean(curr?.m1LtfEnabled ?? true);
+    const enabled = typeof raw === "boolean" ? raw : !Boolean(curr?.m1LtfEnabled ?? false);
     await db.execute(
       sql`UPDATE bot_state SET m1_ltf_enabled = ${enabled}, updated_at = NOW() WHERE id = (SELECT MIN(id) FROM bot_state)`
     );
