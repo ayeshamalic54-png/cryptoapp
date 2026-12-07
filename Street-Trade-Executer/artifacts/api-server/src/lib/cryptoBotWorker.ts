@@ -1,14 +1,13 @@
 /**
- * Direct Cloud Crypto USDT-M Futures Execution & 10-Coin Pure 9-Step SMC Worker.
+ * Direct Cloud Crypto USDT-M Futures Execution & 10-Coin Pure SMC/ICT (6-Cond M1 LTF / 7-Cond M5) Worker.
  * Runs directly inside the Render Web Service (NO Windows VPS required!).
  * Handles:
  *   - Binance Futures Testnet / Mainnet HMAC-SHA256 signed requests + server time sync
- *   - Top 10 volatile coins + custom pinned coin M15+M5 Pure 9-Step SMC scanning
- *   - Dual Account Mode: Blue Guardian Prop Firm vs Personal ($50-$300+ USDT)
- *   - Strict <= 80% Max Margin Cap + Binance MIN_NOTIONAL safety check
- *   - Single Direct Market Order + Server-Side Conditional STOP_MARKET SL & TAKE_PROFIT_MARKET TP
- *   - One-Time Fee-Aware Breakeven (+1.0R / 60m stagnation, +/-0.12% buffer)
- *   - Live position sync, closed UserTrades reconciliation & Rich Discord Signal Alerts
+ *   - Top 10 volatile coins + custom pinned coin M15+M5+M1 Pure SMC/ICT scanning (Fib OTE + OB/FVG POI)
+ *   - Dual Account Mode: Blue Guardian Prop Firm vs Personal ($50/$100/$300+ USDT)
+ *   - Strict <= 80% Max Margin Cap (Prop) / <= 100% (Personal) + Binance MIN_NOTIONAL safety check
+ *   - 2-Stage Dual Structural Targets: 50% Limit TP1 + 50% Runner TAKE_PROFIT_MARKET TP2 + Fee-Neutral BE (+0.05%)
+ *   - Live position sync, closed UserTrades reconciliation & Rich USDT Discord Signal Alerts
  */
 import crypto from "crypto";
 import { db } from "@workspace/db";
@@ -21,7 +20,13 @@ import {
   resolveBinanceSymbol,
 } from "./smcEngine";
 import { fetchBinanceKlines, isSymbolTradableOnVenue, resolveLiveBinanceSymbol, TOP_10_CRYPTO_COINS } from "../routes/binance";
-import { postDiscordPayload, sendDiscordCryptoCloseAlert, sendDiscordCryptoSignalAlert } from "./discord";
+import {
+  postDiscordPayload,
+  sendDiscordCryptoBlockedAlert,
+  sendDiscordCryptoCloseAlert,
+  sendDiscordCryptoPartialBeAlert,
+  sendDiscordCryptoSignalAlert,
+} from "./discord";
 import { getHostCooldownState, recordBinanceResponse } from "./binanceRateLimit";
 import { logger } from "./logger";
 
@@ -570,8 +575,9 @@ async function executeSingleFuturesOrder(
   tpPrice: number,
   leverage: number,
   comment: string,
-  signalId?: number
-): Promise<{ ok: boolean; orderId?: number; fillPrice?: number; sl?: number; tp?: number; error?: string }> {
+  signalId?: number,
+  tp1PriceArg?: number
+): Promise<{ ok: boolean; orderId?: number; fillPrice?: number; sl?: number; tp?: number; tp1?: number; error?: string }> {
   const filter = await getSymbolFilters(symbol);
   const binSym = filter.symbol;
   const rQty = quantizeStep(qty, filter.stepSize, false);
@@ -636,10 +642,15 @@ async function executeSingleFuturesOrder(
   const exitSide = side === "BUY" ? "SELL" : "BUY";
   await placeConditionalClose(binSym, exitSide, "STOP_MARKET", slRound);
 
-  // Split into 2-Stage Institutional Partial Profit: 50% Limit TP1 @ +0.85R + 50% Runner TP2 @ tpRound
+  // Split into 2-Stage Institutional Partial Profit: 50% Limit Structural TP1 + 50% Runner TP2 @ tpRound
   const initSlDist = Math.abs(fillPrice - slRound);
-  const tp1Raw = side === "BUY" ? fillPrice + initSlDist * 0.85 : fillPrice - initSlDist * 0.85;
-  const tp1Round = quantizeTick(tp1Raw, filter.tickSize);
+  const rawTp1 =
+    tp1PriceArg && tp1PriceArg > 0
+      ? tp1PriceArg + priceDelta
+      : side === "BUY"
+      ? fillPrice + initSlDist * 1.6
+      : fillPrice - initSlDist * 1.6;
+  const tp1Round = quantizeTick(rawTp1, filter.tickSize);
   const tp1Qty = quantizeStep(execQty * 0.5, filter.stepSize, false);
   const tp2Qty = quantizeStep(execQty - tp1Qty, filter.stepSize, false);
   const tp1DirectionalOk = side === "BUY" ? tp1Round > fillPrice && tp1Round < tpRound : tp1Round < fillPrice && tp1Round > tpRound;
@@ -671,12 +682,12 @@ async function executeSingleFuturesOrder(
   }
 
   await db.execute(
-    sql`INSERT INTO trades (ticket, symbol, order_type, lots, entry_price, sl, tp, entry_time, status, comment, signal_id, mt5_login)
-        VALUES (${orderId}, ${binSym}, ${side}, ${execQty.toString()}, ${fillPrice.toString()}, ${slRound.toString()}, ${tpRound.toString()}, NOW(), 'OPEN', ${comment}, ${signalId ?? null}, 0)
+    sql`INSERT INTO trades (ticket, symbol, order_type, lots, entry_price, sl, tp, tp1, entry_time, status, comment, signal_id, mt5_login)
+        VALUES (${orderId}, ${binSym}, ${side}, ${execQty.toString()}, ${fillPrice.toString()}, ${slRound.toString()}, ${tpRound.toString()}, ${(canSplitTp ? tp1Round : tpRound).toString()}, NOW(), 'OPEN', ${comment}, ${signalId ?? null}, 0)
         ON CONFLICT (ticket) DO NOTHING`
   );
 
-  return { ok: true, orderId, fillPrice, sl: slRound, tp: tpRound };
+  return { ok: true, orderId, fillPrice, sl: slRound, tp: tpRound, tp1: canSplitTp ? tp1Round : tpRound };
 }
 
 async function closeSymbolPositions(targetSymbol: string, positions: any[], reason = "Closed"): Promise<{ closed: number; error?: string }> {
@@ -882,7 +893,7 @@ export async function computeBinanceTradeOutcome(
 async function reconcileClosedSymbol(symbol: string, fallbackClose = 0, fallbackPnl = 0, reason = "SL/TP Fill") {
   const openRows = (
     await db.execute(
-      sql`SELECT ticket, (EXTRACT(EPOCH FROM (entry_time AT TIME ZONE 'UTC')) * 1000) AS entry_ms, entry_price, order_type, lots
+      sql`SELECT ticket, (EXTRACT(EPOCH FROM (entry_time AT TIME ZONE 'UTC')) * 1000) AS entry_ms, entry_price, order_type, lots, comment
           FROM trades WHERE status='OPEN' AND UPPER(symbol)=${symbol.toUpperCase()}`
     )
   ).rows as any[];
@@ -890,17 +901,19 @@ async function reconcileClosedSymbol(symbol: string, fallbackClose = 0, fallback
 
   for (const row of openRows) {
     const entryMs = Number(row.entry_ms || 0);
+    const entryP = Number(row.entry_price || 0);
     const lots = Number(row.lots || 0);
+    const commentStr = String(row.comment || "");
     const outcome = await computeBinanceTradeOutcome(
       symbol,
       String(row.order_type || "BUY"),
       lots,
       entryMs,
       undefined,
-      fallbackClose || Number(row.entry_price || 0),
+      fallbackClose || entryP,
       fallbackPnl
     );
-    const closeP = outcome.closePrice || Number(row.entry_price || 0);
+    const closeP = outcome.closePrice || entryP;
     const netPnl = outcome.netPnl;
     const ticket = Number(row.ticket);
     peakFloatingMap.delete(ticket);
@@ -916,7 +929,11 @@ async function reconcileClosedSymbol(symbol: string, fallbackClose = 0, fallback
       lots,
       closeP,
       netPnl,
-      reason
+      reason,
+      {
+        entryPrice: entryP,
+        executionMode: commentStr.includes("_M1_") ? "M1_LTF" : "M5_STRICT",
+      }
     );
   }
 }
@@ -1232,7 +1249,7 @@ async function runFastCycle() {
         }
         const meta = ((
           await db.execute(
-            sql`SELECT ticket, (EXTRACT(EPOCH FROM (entry_time AT TIME ZONE 'UTC')) * 1000) AS entry_ms, entry_price, COALESCE(lots,0) AS lots, COALESCE(sl,0) AS sl, COALESCE(tp,0) AS tp
+            sql`SELECT ticket, (EXTRACT(EPOCH FROM (entry_time AT TIME ZONE 'UTC')) * 1000) AS entry_ms, entry_price, COALESCE(lots,0) AS lots, COALESCE(sl,0) AS sl, COALESCE(tp,0) AS tp, COALESCE(tp1,0) AS tp1
                 FROM trades WHERE status='OPEN' AND UPPER(symbol)=${p.symbol.toUpperCase()} ORDER BY entry_time DESC LIMIT 1`
           )
         ).rows || [])[0] as any;
@@ -1242,6 +1259,7 @@ async function runFastCycle() {
         const origLots = Number(meta.lots || 0);
         const slP = Number(meta.sl || 0);
         const tpP = Number(meta.tp || 0);
+        const tp1Stored = Number(meta.tp1 || 0);
 
         if (!tpSyncedTickets.has(ticket) && tpP > 0) {
           const syncRes = await ensureExchangeTpForOpenPosition(p.symbol, p.side, p.markPrice, slP, tpP);
@@ -1265,7 +1283,12 @@ async function runFastCycle() {
         }
 
         const initSlDist = slP > 0 ? Math.abs(entryP - slP) : entryP * 0.0055;
-        const tp1Target = isLong ? entryP + initSlDist * 0.85 : entryP - initSlDist * 0.85;
+        const tp1Target =
+          tp1Stored > 0 && (isLong ? tp1Stored > entryP : tp1Stored < entryP)
+            ? tp1Stored
+            : isLong
+            ? entryP + initSlDist * 1.6
+            : entryP - initSlDist * 1.6;
         const tp1PriceHit = isLong ? p.markPrice >= tp1Target : p.markPrice <= tp1Target;
         const partialFilled = origLots > 0 && p.qty <= origLots * 0.72;
         const profitBeHit = Math.max(upnl, peakFloat) >= tp1TriggerUsd;
@@ -1292,13 +1315,21 @@ async function runFastCycle() {
             beLockedTickets.add(ticket);
             await db.execute(sql`UPDATE trades SET sl=${beSl.toString()} WHERE ticket=${ticket}`);
             const reasonStr = partialFilled
-              ? `50% TP1 Filled (@ +0.85R)`
-              : `Reached +0.85R ($${Math.max(upnl, peakFloat).toFixed(2)} >= $${tp1TriggerUsd.toFixed(2)})`;
-            await postDiscordPayload(
-              `🛡️ **TP1 + FEE-NEUTRAL BREAKEVEN LOCKED** · \`${p.symbol}\` (#${ticket})\n` +
-                `Trigger: \`${reasonStr}\`\n` +
-                `Runner SL locked at \`$${formatCryptoPrice(beSl)}\` (+0.05% fee-neutral BE) | TP2 active at \`$${formatCryptoPrice(tpP)}\``
-            );
+              ? `50% TP1 Filled (@ $${formatCryptoPrice(tp1Target)})`
+              : tp1PriceHit
+              ? `Structural TP1 Hit ($${formatCryptoPrice(tp1Target)})`
+              : `Profit Protection Reached ($${Math.max(upnl, peakFloat).toFixed(2)} >= $${tp1TriggerUsd.toFixed(2)} USDT)`;
+            await sendDiscordCryptoPartialBeAlert({
+              ticket,
+              symbol: p.symbol,
+              side: p.side,
+              triggerReason: reasonStr,
+              entryPrice: entryP,
+              beSl,
+              tp1Price: tp1Target,
+              tp2Price: tpP,
+              floatingUsdt: Math.max(upnl, peakFloat),
+            });
           }
         }
       }
@@ -1396,7 +1427,7 @@ async function runFastCycle() {
 }
 
 /**
- * Evaluates a single coin on closed M15/M5 klines plus M1 LTF refinement (when S1+S2 pass or pinned active)
+ * Evaluates a single coin on closed M15/M5 klines plus M1 LTF refinement (when enabled & S1+S2 pass or pinned active)
  * and persists live SMC telemetry, zones & scanner state. Shared across background scan loop and Favorite pinning.
  */
 export async function evaluateAndPersistSymbolSmc(
@@ -1404,7 +1435,8 @@ export async function evaluateAndPersistSymbolSmc(
   maxSlPct: number,
   leverage: number,
   openTradeMap?: Map<string, { side: string; isSmc: boolean }>,
-  activeSym?: string
+  activeSym?: string,
+  m1LtfEnabled = true
 ): Promise<{ sym: string; evalRes: ReturnType<typeof analyzeLiveSmcTelemetry> } | null> {
   const sym = await resolveLiveBinanceSymbol(rawSym);
   const [m5, m15] = await Promise.all([
@@ -1413,15 +1445,15 @@ export async function evaluateAndPersistSymbolSmc(
   ]);
   if (m5.length < 25 || m15.length < 15) return null;
 
-  let evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35);
+  let evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35, undefined, m1LtfEnabled);
   const preBias = String(evalRes.telemetry.m15_bias || "");
   const hasM15Bias = preBias.includes("BULLISH") || preBias.includes("BEARISH");
   const hasM5Sweep = String(evalRes.telemetry.sweep_status || "").includes("PASS");
   const isPinnedActive = Boolean(activeSym && sym.toUpperCase() === activeSym.toUpperCase());
-  if (isPinnedActive || (hasM15Bias && hasM5Sweep)) {
+  if (m1LtfEnabled && (isPinnedActive || (hasM15Bias && hasM5Sweep))) {
     const m1 = await fetchBinanceKlines(sym, "1m", 120);
     if (m1.length >= 25) {
-      evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35, m1);
+      evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35, m1, m1LtfEnabled);
     }
   }
   const t = evalRes.telemetry as any;
@@ -1554,6 +1586,7 @@ async function runSmcScanCycle() {
         : Math.min(80, Number(botRow.max_margin_pct ?? 80));
     const autoExec = Boolean(botRow.auto_execute ?? true);
     const isRunning = Boolean(botRow.is_bot_running ?? true);
+    const m1LtfEnabled = Boolean((botRow as any).m1_ltf_enabled ?? true);
 
     const openTradeRows = (
       await db.execute(sql`SELECT UPPER(symbol) AS sym, order_type, comment FROM trades WHERE status='OPEN'`)
@@ -1581,7 +1614,7 @@ async function runSmcScanCycle() {
 
     for (let i = 0; i < scanList.length; i++) {
       const sym = scanList[i]!;
-      const evaluated = await evaluateAndPersistSymbolSmc(sym, maxSlPct, leverage, openTradeMap, activeSym);
+      const evaluated = await evaluateAndPersistSymbolSmc(sym, maxSlPct, leverage, openTradeMap, activeSym, m1LtfEnabled);
       if (i < scanList.length - 1) {
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -1593,7 +1626,8 @@ async function runSmcScanCycle() {
         const tradable = await isSymbolTradableOnVenue(evaluated.sym);
         if (!tradable) continue;
         const m1Boost = evalRes.executionMode === "M1_LTF" ? 0.25 : 0;
-        const sc = (evalRes.rrr || 1.35) + m1Boost + (evaluated.sym === activeSym ? 2.0 : favList.includes(evaluated.sym) ? 1.0 : 0);
+        const qBoost = (evalRes.qualityScore || 0) / 20;
+        const sc = qBoost + (evalRes.tp2Rrr || evalRes.rrr || 1.6) + m1Boost + (evaluated.sym === activeSym ? 2.0 : favList.includes(evaluated.sym) ? 1.0 : 0);
         candidates.push({
           sym: evaluated.sym,
           evalRes,
@@ -1612,6 +1646,33 @@ async function runSmcScanCycle() {
     }
 
     const equity = Number(botRow.equity ?? 0) || Number(botRow.initial_balance ?? 10000);
+    const insertSignalRecord = async (
+      sym: string,
+      action: "BUY" | "SELL",
+      evalRes: ReturnType<typeof analyzeLiveSmcTelemetry>,
+      qty: number,
+      marginPct: number,
+      signalStatus: string
+    ): Promise<number | undefined> => {
+      const tp1V = evalRes.tp1Price || evalRes.tpPrice;
+      const tp2V = evalRes.tp2Price || evalRes.tpPrice;
+      const ins = await db.execute(
+        sql`INSERT INTO signals (
+              symbol_a, symbol_b, price_a, price_b, beta, alpha, z_score, obi, action,
+              sl, tp1, tp2, execution_mode, quality_score, signal_status, signal_lots, poi_kind, retrace_ratio
+            ) VALUES (
+              ${sym}, ${`${(evalRes.tp2Rrr || evalRes.rrr).toFixed(2)}R`},
+              ${evalRes.livePrice.toString()}, ${tp2V.toString()}, ${evalRes.slPrice.toString()},
+              ${leverage.toString()}, ${(evalRes.tp2Rrr || evalRes.rrr).toString()}, ${marginPct.toString()}, ${action},
+              ${evalRes.slPrice.toString()}, ${tp1V.toString()}, ${tp2V.toString()},
+              ${evalRes.executionMode}, ${evalRes.qualityScore.toString()}, ${signalStatus}, ${qty.toString()},
+              ${evalRes.poiKind || "FVG"}, ${(evalRes.retraceRatio || 0).toString()}
+            )
+            RETURNING id`
+      );
+      return Number(((ins.rows || [])[0] as any)?.id || 0) || undefined;
+    };
+
     if (!autoExec) {
       const top = candidates[0]!;
       const topAction = (top.evalRes.telemetry as any).action as "BUY" | "SELL";
@@ -1629,34 +1690,94 @@ async function runSmcScanCycle() {
       const lastAlert = signalCooldown.get(top.sym) || 0;
       if (Date.now() - lastAlert >= 300_000) {
         signalCooldown.set(top.sym, Date.now());
+        await insertSignalRecord(top.sym, topAction, top.evalRes, sized.qty, sized.marginPct, "SIGNAL_ONLY");
         await sendDiscordCryptoSignalAlert({
           action: topAction,
           symbol: top.sym,
           entryPrice: top.evalRes.livePrice,
           slPrice: top.evalRes.slPrice,
-          tpPrice: top.evalRes.tpPrice,
-          rrr: top.evalRes.rrr,
+          tpPrice: top.evalRes.tp2Price || top.evalRes.tpPrice,
+          tp1Price: top.evalRes.tp1Price,
+          tp1Rrr: top.evalRes.tp1Rrr,
+          tp2Price: top.evalRes.tp2Price || top.evalRes.tpPrice,
+          tp2Rrr: top.evalRes.tp2Rrr || top.evalRes.rrr,
+          rrr: top.evalRes.tp2Rrr || top.evalRes.rrr,
           qty: sized.qty,
           leverage,
           accountMode,
           riskUsdt: sized.riskUsdt,
           marginPct: sized.marginPct,
           maxMarginPct,
+          executionMode: top.evalRes.executionMode,
+          qualityScore: top.evalRes.qualityScore,
+          poiKind: top.evalRes.poiKind,
+          retraceRatio: top.evalRes.retraceRatio,
           isSignalOnly: true,
         });
       }
       return;
     }
 
-    if (!isRunning || !hasApiCreds() || !isSessionWindowOpen(botRow)) return;
-    if (String(botRow.system_status || "").startsWith("HALTED")) return;
+    const notifyBlocked = async (blockReason: string) => {
+      const top = candidates[0]!;
+      const topAction = (top.evalRes.telemetry as any).action as "BUY" | "SELL";
+      const filter = await getSymbolFilters(top.sym);
+      const sized = calculateFuturesQty(
+        filter,
+        top.evalRes.livePrice,
+        top.evalRes.slPrice,
+        equity,
+        riskPct,
+        leverage,
+        maxMarginPct,
+        accountMode
+      );
+      await sendDiscordCryptoBlockedAlert({
+        action: topAction,
+        symbol: top.sym,
+        reason: blockReason,
+        entryPrice: top.evalRes.livePrice,
+        slPrice: top.evalRes.slPrice,
+        tp1Price: top.evalRes.tp1Price,
+        tp2Price: top.evalRes.tp2Price || top.evalRes.tpPrice,
+        rrr: top.evalRes.tp2Rrr || top.evalRes.rrr,
+        qty: sized.qty,
+        leverage,
+        accountMode,
+        riskUsdt: sized.riskUsdt,
+        marginPct: sized.marginPct,
+        executionMode: top.evalRes.executionMode,
+      });
+    };
+
+    if (!isRunning) {
+      await notifyBlocked("BOT PAUSED BY USER CONTROL");
+      return;
+    }
+    if (!hasApiCreds()) {
+      await notifyBlocked("BINANCE API KEYS NOT CONFIGURED");
+      return;
+    }
+    if (!isSessionWindowOpen(botRow)) {
+      await notifyBlocked("SESSION GUARD WINDOW CLOSED");
+      return;
+    }
+    if (String(botRow.system_status || "").startsWith("HALTED")) {
+      await notifyBlocked(`DAILY DRAWDOWN HALT (${botRow.system_status})`);
+      return;
+    }
     if (Boolean(botRow.risk_limits_enabled ?? true) && Number(botRow.trades_today ?? 0) >= Number(botRow.max_trades ?? 10)) {
+      await notifyBlocked(`MAX DAILY TRADES CAP REACHED (${botRow.trades_today}/${botRow.max_trades})`);
       return;
     }
 
     // Strict Single-Trade Lock verified directly on Binance
     const snap = await getAccountSnapshot();
-    if (snap.statusCode !== 200 || snap.positions.length >= 1) return;
+    if (snap.statusCode !== 200) return;
+    if (snap.positions.length >= 1) {
+      await notifyBlocked(`SINGLE-TRADE LOCK ACTIVE (${snap.positions[0]?.symbol} open on Binance)`);
+      return;
+    }
 
     for (const cand of candidates) {
       const { sym, evalRes, sweepKey } = cand;
@@ -1680,27 +1801,40 @@ async function runSmcScanCycle() {
       );
       if (sized.qty <= 0) {
         logger.info({ sym, err: sized.error }, "SMC sizing skipped");
+        await sendDiscordCryptoBlockedAlert({
+          action,
+          symbol: sym,
+          reason: sized.error || "POSITION SIZING / MARGIN CAP EXCEEDED",
+          entryPrice: evalRes.livePrice,
+          slPrice: evalRes.slPrice,
+          tp1Price: evalRes.tp1Price,
+          tp2Price: evalRes.tp2Price || evalRes.tpPrice,
+          rrr: evalRes.tp2Rrr || evalRes.rrr,
+          qty: 0,
+          leverage,
+          accountMode,
+          riskUsdt: sized.riskUsdt,
+          marginPct: sized.marginPct,
+          executionMode: evalRes.executionMode,
+        });
         continue;
       }
 
-      const sigIns = await db.execute(
-        sql`INSERT INTO signals (symbol_a, symbol_b, price_a, price_b, beta, alpha, z_score, obi, action)
-            VALUES (${sym}, ${`${evalRes.rrr.toFixed(2)}R`}, ${evalRes.livePrice.toString()}, ${evalRes.tpPrice.toString()}, ${evalRes.slPrice.toString()}, ${leverage.toString()}, ${evalRes.rrr.toString()}, ${sized.marginPct.toString()}, ${action})
-            RETURNING id`
-      );
-      const sigId = Number(((sigIns.rows || [])[0] as any)?.id || 0) || undefined;
+      const sigId = await insertSignalRecord(sym, action, evalRes, sized.qty, sized.marginPct, "EXECUTED");
 
       const modeTag = evalRes.executionMode === "M1_LTF" ? "M1" : "M5";
+      const condPrefix = evalRes.executionMode === "M1_LTF" ? "SMC_6COND" : "SMC_7COND";
       const exec = await executeSingleFuturesOrder(
         sym,
         action,
         sized.qty,
         evalRes.livePrice,
         evalRes.slPrice,
-        evalRes.tpPrice,
+        evalRes.tp2Price || evalRes.tpPrice,
         leverage,
-        `SMC_9STEP_${modeTag}_${accountMode}`,
-        sigId
+        `${condPrefix}_${modeTag}_${accountMode}`,
+        sigId,
+        evalRes.tp1Price
       );
       if (exec.ok) {
         tradeCooldown.set(sym, Date.now());
@@ -1710,20 +1844,47 @@ async function runSmcScanCycle() {
           symbol: sym,
           entryPrice: exec.fillPrice || evalRes.livePrice,
           slPrice: exec.sl || evalRes.slPrice,
-          tpPrice: exec.tp || evalRes.tpPrice,
-          rrr: evalRes.rrr,
+          tpPrice: exec.tp || evalRes.tp2Price || evalRes.tpPrice,
+          tp1Price: exec.tp1 || evalRes.tp1Price,
+          tp1Rrr: evalRes.tp1Rrr,
+          tp2Price: exec.tp || evalRes.tp2Price || evalRes.tpPrice,
+          tp2Rrr: evalRes.tp2Rrr || evalRes.rrr,
+          rrr: evalRes.tp2Rrr || evalRes.rrr,
           qty: sized.qty,
           leverage,
           accountMode,
           riskUsdt: sized.riskUsdt,
           marginPct: sized.marginPct,
           maxMarginPct,
+          executionMode: evalRes.executionMode,
+          qualityScore: evalRes.qualityScore,
+          poiKind: evalRes.poiKind,
+          retraceRatio: evalRes.retraceRatio,
           ticketId: exec.orderId,
           isSignalOnly: false,
         });
-        logger.info({ sym, action, modeTag, qty: sized.qty, entry: exec.fillPrice }, "Cloud Crypto SMC order executed");
+        logger.info({ sym, action, modeTag, qty: sized.qty, entry: exec.fillPrice, tp1: exec.tp1, tp2: exec.tp }, "Cloud Crypto SMC order executed");
         break;
       } else {
+        if (sigId) {
+          await db.execute(sql`UPDATE signals SET signal_status='DISCARDED' WHERE id=${sigId}`);
+        }
+        await sendDiscordCryptoBlockedAlert({
+          action,
+          symbol: sym,
+          reason: exec.error || "BINANCE ORDER REJECTED",
+          entryPrice: evalRes.livePrice,
+          slPrice: evalRes.slPrice,
+          tp1Price: evalRes.tp1Price,
+          tp2Price: evalRes.tp2Price || evalRes.tpPrice,
+          rrr: evalRes.tp2Rrr || evalRes.rrr,
+          qty: sized.qty,
+          leverage,
+          accountMode,
+          riskUsdt: sized.riskUsdt,
+          marginPct: sized.marginPct,
+          executionMode: evalRes.executionMode,
+        });
         logger.warn({ sym, action, err: exec.error }, "Cloud Crypto SMC execution rejected; checking next candidate");
       }
     }
@@ -1743,7 +1904,7 @@ export function startCryptoBotWorker() {
   started = true;
   logger.info(
     { mode: isTestnet() ? "BINANCE_TESTNET" : "BINANCE_MAINNET", hasKeys: hasApiCreds() },
-    "Starting Direct Cloud Crypto 9-Step SMC Worker (No VPS required)"
+    "Starting Direct Cloud Crypto Pure SMC/ICT Worker (6-Cond M1 / 7-Cond M5)"
   );
 
   void syncBinanceTime().then(() => {

@@ -1,10 +1,11 @@
 /**
- * Pure Rule-Based SMC / ICT 9-Condition Crypto USDT-M Futures Engine (TypeScript)
- * Mirrors Python smc_indicators.py & smc_strategy_engine.py percentage-normalized math:
+ * Pure Rule-Based SMC / ICT (6-Condition M1 LTF + 7-Condition M5 Strict) Crypto USDT-M Futures Engine (TypeScript)
+ * Mirrors Forex smc_indicators.py & smc_strategy_engine.py percentage-normalized math:
  *   - Supports ANY Binance USDT-M Perpetual coin ($0.00001 - $100,000+)
  *   - Supports both LONG (BUY) and SHORT (SELL) Futures setups
- *   - Supports Prop Firm (Blue Guardian Rules) & Personal Capital ($50/$100/$300+ USDT)
- *   - Enforces <= 80% Max Margin Cap + Fee-Aware Risk-Free Breakeven (+0.12% buffer)
+ *   - Fib 50%+ OTE Discount/Premium Pullback Gate + OB/FVG Confluence POI + FVG-Refined SL Rescue
+ *   - Dual M15 Structural Targets: TP1 (50% Partial Book) + TP2 (50% Final Runner up to 4.50R)
+ *   - Enforces <= 80% Max Margin Cap (Prop) / <= 100% (Personal) + Fee-Neutral Breakeven (+0.05%)
  */
 
 export interface OhlcBar {
@@ -426,13 +427,14 @@ interface ZoneBox {
   idx: number;
 }
 
-function detectOrderBlocksAndBreakers(bars: OhlcBar[], scale: CryptoScale) {
+function detectOrderBlocksAndBreakers(bars: OhlcBar[], scale: CryptoScale, minIdx = 2) {
   const n = bars.length;
   const lastPrice = bars[n - 1]!.close;
   const rawBull: ZoneBox[] = [];
   const rawBear: ZoneBox[] = [];
 
-  for (let i = 2; i < n - 1; i++) {
+  const startIdx = Math.max(2, minIdx);
+  for (let i = startIdx; i < n - 1; i++) {
     const disp = Math.abs(bars[i]!.close - bars[i]!.open);
     if (disp < scale.minObDisp) continue;
     if (bars[i - 1]!.close < bars[i - 1]!.open && bars[i]!.close > bars[i - 2]!.high) {
@@ -561,7 +563,7 @@ function detectSmcZones(
     }
   }
 
-  const obs = detectOrderBlocksAndBreakers(bars, scale);
+  const obs = detectOrderBlocksAndBreakers(bars, scale, startScan);
   return {
     bullFvg: activeBull.slice(-3),
     bearFvg: activeBear.slice(-3),
@@ -571,21 +573,114 @@ function detectSmcZones(
   };
 }
 
+function zonesOverlap(a: ZoneBox, bList: ZoneBox[], tol: number): boolean {
+  for (const b of bList) {
+    if (a.low <= b.high + tol && b.low <= a.high + tol) return true;
+  }
+  return false;
+}
+
+/**
+ * Evaluates Fibonacci Discount/Premium OTE (Optimal Trade Entry >= 50%) retracement depth
+ * on the active Sweep -> Impulse leg before allowing POI entry.
+ */
+function computeImpulseRetracement(
+  bars: OhlcBar[],
+  sweepIdx: number,
+  sweepExtreme: number,
+  closedIdx: number,
+  pullHi: number,
+  pullLo: number,
+  isBullish: boolean,
+  minStructuralDepth = 0,
+  minRetraceRatio = 0.5
+): { inZone: boolean; retraceRatio: number; fib100: number; fib0: number } {
+  if (!bars.length || sweepIdx < 0 || closedIdx <= sweepIdx + 1) {
+    return { inZone: true, retraceRatio: 1.0, fib100: sweepExtreme, fib0: sweepExtreme };
+  }
+  const endSlice = Math.min(bars.length, closedIdx);
+  if (endSlice <= sweepIdx + 1) {
+    return { inZone: true, retraceRatio: 1.0, fib100: sweepExtreme, fib0: sweepExtreme };
+  }
+
+  let fib100 = sweepExtreme;
+  let fib0 = sweepExtreme;
+  if (isBullish) {
+    let minLow = Infinity;
+    let maxHigh = -Infinity;
+    for (let k = sweepIdx; k < endSlice; k++) {
+      if (bars[k]!.low < minLow) minLow = bars[k]!.low;
+      if (bars[k]!.high > maxHigh) maxHigh = bars[k]!.high;
+    }
+    fib100 = Math.min(sweepExtreme, minLow);
+    fib0 = maxHigh;
+    const legRange = fib0 - fib100;
+    if (legRange < minStructuralDepth || legRange <= 1e-12) {
+      return { inZone: true, retraceRatio: 1.0, fib100, fib0 };
+    }
+    const retraceRatio = Math.max(0, (fib0 - pullLo) / legRange);
+    return { inZone: retraceRatio >= minRetraceRatio, retraceRatio: Number(retraceRatio.toFixed(4)), fib100, fib0 };
+  }
+
+  let maxHigh = -Infinity;
+  let minLow = Infinity;
+  for (let k = sweepIdx; k < endSlice; k++) {
+    if (bars[k]!.high > maxHigh) maxHigh = bars[k]!.high;
+    if (bars[k]!.low < minLow) minLow = bars[k]!.low;
+  }
+  fib100 = Math.max(sweepExtreme, maxHigh);
+  fib0 = minLow;
+  const legRange = fib100 - fib0;
+  if (legRange < minStructuralDepth || legRange <= 1e-12) {
+    return { inZone: true, retraceRatio: 1.0, fib100, fib0 };
+  }
+  const retraceRatio = Math.max(0, (pullHi - fib0) / legRange);
+  return { inZone: retraceRatio >= minRetraceRatio, retraceRatio: Number(retraceRatio.toFixed(4)), fib100, fib0 };
+}
+
+function checkPoiRetest(
+  closedBar: OhlcBar,
+  prevBar: OhlcBar,
+  closedIdx: number,
+  fvgZones: ZoneBox[],
+  obZones: ZoneBox[],
+  isBullish: boolean,
+  scale: CryptoScale,
+  minPenOverride?: number,
+  allowObOnly = true
+): { matched: ZoneBox | null; poiKind: "OB+FVG" | "FVG" | "OB" | "NONE" } {
+  const fvgMatch = checkFvgRetest(closedBar, prevBar, closedIdx, fvgZones, isBullish, scale, minPenOverride);
+  if (fvgMatch) {
+    const kind = zonesOverlap(fvgMatch, obZones, scale.wickBuf) ? "OB+FVG" : "FVG";
+    return { matched: fvgMatch, poiKind: kind };
+  }
+  if (allowObOnly && obZones.length > 0) {
+    // Order Blocks validate directly against the outer OB boundary (depth protected by >=50% OTE gate)
+    const obMatch = checkFvgRetest(closedBar, prevBar, closedIdx, obZones, isBullish, scale, 1e12);
+    if (obMatch) {
+      return { matched: obMatch, poiKind: "OB" };
+    }
+  }
+  return { matched: null, poiKind: "NONE" };
+}
+
 function checkFvgRetest(
   closedBar: OhlcBar,
   prevBar: OhlcBar,
   closedIdx: number,
   zones: ZoneBox[],
   isBullish: boolean,
-  scale: CryptoScale
+  scale: CryptoScale,
+  minPenOverride?: number
 ): ZoneBox | null {
   const prevIdx = closedIdx - 1;
+  const penThresh = minPenOverride !== undefined ? minPenOverride : scale.minFvgGap * 2.1;
   for (let k = zones.length - 1; k >= 0; k--) {
     const z = zones[k]!;
     if (closedIdx <= z.idx) continue;
     const canUsePrev = prevIdx > z.idx;
     const gap = Math.max(0, z.high - z.low);
-    const penDepth = gap >= scale.minFvgGap * 2.1 ? 0.35 * gap : 0;
+    const penDepth = gap >= penThresh ? 0.35 * gap : 0;
 
     if (isBullish) {
       const entryCeil = z.high - penDepth;
@@ -620,19 +715,30 @@ function checkFvgRetest(
   return null;
 }
 
-function computeM15OpposingTarget(
+interface DualTargetResult {
+  tp1Price: number;
+  tp1Rrr: number;
+  tp2Price: number;
+  tp2Rrr: number;
+  structuralFound: boolean;
+}
+
+/**
+ * Computes BOTH institutional opposing M15 liquidity targets (matching Forex _compute_m15_opposing_targets):
+ * - TP1 (50% Partial Book): nearest unbroken M15 Swing or opposing OB/Breaker (>= minTp1Rrr, capped at 2.45R).
+ * - TP2 (50% Final Runner): next major unbroken M15 Swing/Liquidity Pool beyond TP1 (>= 2.60R, capped at 4.50R).
+ */
+function computeM15OpposingTargets(
   isBuy: boolean,
   dfM15: OhlcBar[],
   entryPrice: number,
   slDist: number,
-  minTargetRrr: number,
+  minTp1Rrr: number,
   scale: CryptoScale
-): { tpPrice: number; rrr: number } {
+): DualTargetResult {
   const n = dfM15.length;
   const unbrokenSwings: number[] = [];
 
-  // Target ONLY unbroken M15 structural liquidity (Swing Highs/Lows not yet swept since formation)
-  // so TP sits on an actual reachable M15 liquidity pool instead of dead levels or empty-space multiples.
   const collectUnbroken = (nLeft: number, nRight: number, minAmp: number) => {
     for (let i = nLeft; i < n - nRight; i++) {
       if (isBuy) {
@@ -683,43 +789,173 @@ function computeM15OpposingTarget(
   if (!unbrokenSwings.length) collectUnbroken(3, 3, 0);
   if (!unbrokenSwings.length) collectUnbroken(2, 2, scale.m15MinAmp);
 
-  unbrokenSwings.sort((a, b) => (isBuy ? a - b : b - a));
-  if (!unbrokenSwings.length || slDist <= 0) return { tpPrice: 0, rrr: 0 };
-
-  // Scan unbroken M15 swing liquidity pools nearest-to-farthest (matching Forex M15 target scan)
-  // so small minor swings < minTargetRrr never block a real outer M15 Draw-on-Liquidity pool.
-  const nearestLvl = unbrokenSwings[0]!;
-  const frontRunTp = rndPrice(isBuy ? nearestLvl - scale.frontRunBuf : nearestLvl + scale.frontRunBuf, scale.digits);
-  const nearestRrr = (isBuy ? frontRunTp - entryPrice : entryPrice - frontRunTp) / slDist;
-
-  for (let i = 0; i < unbrokenSwings.length; i++) {
-    const lvl = unbrokenSwings[i]!;
-    const candTp = i === 0 ? frontRunTp : rndPrice(isBuy ? lvl - scale.frontRunBuf : lvl + scale.frontRunBuf, scale.digits);
-    const candRrr = (isBuy ? candTp - entryPrice : entryPrice - candTp) / slDist;
-    if (candRrr >= minTargetRrr && candRrr <= 3.5) {
-      return { tpPrice: candTp, rrr: Number(candRrr.toFixed(2)) };
-    }
-  }
-
-  // Only if unbroken M15 swings do not land in [minTargetRrr..3.5R], check unmitigated M15 OB/Breaker inside range
   const m15Zones = detectSmcZones(dfM15, scale, 0);
-  const oppZones = isBuy
+  const oppObs = isBuy
     ? [...m15Zones.bearOb.map((z) => z.low), ...m15Zones.bearBreaker.map((z) => z.low)].filter(
         (p) => p > entryPrice + scale.targetMinMove
       )
     : [...m15Zones.bullOb.map((z) => z.high), ...m15Zones.bullBreaker.map((z) => z.high)].filter(
         (p) => p < entryPrice - scale.targetMinMove
       );
-  oppZones.sort((a, b) => (isBuy ? a - b : b - a));
-  for (const zl of oppZones) {
-    const zTp = rndPrice(isBuy ? zl - scale.frontRunBuf : zl + scale.frontRunBuf, scale.digits);
-    const zRrr = (isBuy ? zTp - entryPrice : entryPrice - zTp) / slDist;
-    if (zRrr >= minTargetRrr && zRrr <= 3.5) {
-      return { tpPrice: zTp, rrr: Number(zRrr.toFixed(2)) };
+
+  const combined = Array.from(new Set([...unbrokenSwings, ...oppObs].map((x) => rndPrice(x, scale.digits))));
+  combined.sort((a, b) => (isBuy ? a - b : b - a));
+
+  const sign = isBuy ? 1 : -1;
+  if (slDist <= 0) {
+    return { tp1Price: 0, tp1Rrr: 0, tp2Price: 0, tp2Rrr: 0, structuralFound: false };
+  }
+
+  let tp1Price: number | null = null;
+  let tp1Rrr = 0;
+  let tp2Price: number | null = null;
+  let tp2Rrr = 0;
+
+  for (const lvl of combined) {
+    const frontRunTp = rndPrice(lvl - sign * scale.frontRunBuf, scale.digits);
+    const candRrr = isBuy ? (frontRunTp - entryPrice) / slDist : (entryPrice - frontRunTp) / slDist;
+    if (candRrr < minTp1Rrr) continue;
+
+    if (tp1Price === null) {
+      if (candRrr > 2.45) {
+        tp1Rrr = 2.45;
+        tp1Price = rndPrice(entryPrice + sign * tp1Rrr * slDist, scale.digits);
+      } else {
+        tp1Rrr = Number(candRrr.toFixed(4));
+        tp1Price = frontRunTp;
+      }
+      if (candRrr >= 2.85) {
+        tp2Rrr = Number(Math.min(4.5, candRrr).toFixed(4));
+        tp2Price = candRrr > 4.5 ? rndPrice(entryPrice + sign * tp2Rrr * slDist, scale.digits) : frontRunTp;
+        break;
+      }
+    } else if (candRrr >= Math.max(2.6, tp1Rrr + 0.55)) {
+      if (candRrr > 4.5) {
+        tp2Rrr = 4.5;
+        tp2Price = rndPrice(entryPrice + sign * 4.5 * slDist, scale.digits);
+      } else {
+        tp2Rrr = Number(candRrr.toFixed(4));
+        tp2Price = frontRunTp;
+      }
+      break;
     }
   }
 
-  return { tpPrice: frontRunTp, rrr: Number(Math.max(0, nearestRrr).toFixed(2)) };
+  // If opposing swings exist closer than minTp1Rrr and NONE clear minTp1Rrr, report the blocker cleanly
+  if (tp1Price === null && combined.length > 0) {
+    const nearest = combined[0]!;
+    const nearTp = rndPrice(nearest - sign * scale.frontRunBuf, scale.digits);
+    const nearRrr = Number(Math.max(0, (isBuy ? nearTp - entryPrice : entryPrice - nearTp) / slDist).toFixed(2));
+    const fallbackTp2 = rndPrice(entryPrice + sign * Math.max(2.6, minTp1Rrr + 1.0) * slDist, scale.digits);
+    return {
+      tp1Price: nearTp,
+      tp1Rrr: nearRrr,
+      tp2Price: fallbackTp2,
+      tp2Rrr: Number(Math.max(2.6, minTp1Rrr + 1.0).toFixed(2)),
+      structuralFound: false,
+    };
+  }
+
+  if (tp1Price === null) {
+    tp1Rrr = Math.max(1.9, minTp1Rrr);
+    tp1Price = rndPrice(entryPrice + sign * tp1Rrr * slDist, scale.digits);
+  }
+  if (tp2Price === null) {
+    tp2Rrr = Math.min(4.5, Math.max(2.85, Number((tp1Rrr + 1.0).toFixed(2))));
+    tp2Price = rndPrice(entryPrice + sign * tp2Rrr * slDist, scale.digits);
+  }
+
+  return {
+    tp1Price,
+    tp1Rrr: Number(tp1Rrr.toFixed(2)),
+    tp2Price,
+    tp2Rrr: Number(tp2Rrr.toFixed(2)),
+    structuralFound: true,
+  };
+}
+
+function computeM15OpposingTarget(
+  isBuy: boolean,
+  dfM15: OhlcBar[],
+  entryPrice: number,
+  slDist: number,
+  minTargetRrr: number,
+  scale: CryptoScale
+): { tpPrice: number; rrr: number } {
+  const dual = computeM15OpposingTargets(isBuy, dfM15, entryPrice, slDist, minTargetRrr, scale);
+  return { tpPrice: dual.tp2Price, rrr: dual.tp2Rrr };
+}
+
+/** Deterministic 0..100 SMC/ICT Setup Quality Score (matching Forex compute_smc_signal_quality). */
+export function computeSmcSignalQuality(params: {
+  targetRrr: number;
+  slDist: number;
+  maxSlCap: number;
+  rejectionWickRatio: number;
+  bodyCloseDirOk: boolean;
+  fvgGap: number;
+  minFvgGap: number;
+  candlesSinceChoch: number;
+  poiKind: "OB+FVG" | "FVG" | "OB" | "NONE";
+  retraceRatio: number;
+}): number {
+  let score = 0;
+  const rrrNorm = Math.max(0, Math.min(1, (params.targetRrr - 1.6) / 1.9));
+  score += 15 + 16 * rrrNorm;
+  if (params.maxSlCap > 0 && params.slDist > 0) {
+    const slRatio = Math.max(0, Math.min(1, 1 - params.slDist / (params.maxSlCap * 1.15)));
+    score += 7 + 11 * slRatio;
+  }
+  const wickScore = Math.max(0, Math.min(1, params.rejectionWickRatio / 0.65));
+  score += 12 * wickScore + (params.bodyCloseDirOk ? 7 : 0);
+  const poiPts = params.poiKind === "OB+FVG" ? 8 : params.poiKind === "OB" ? 5.5 : 3.5;
+  const otePts =
+    params.retraceRatio >= 0.5 && params.retraceRatio <= 0.786 ? 5 : params.retraceRatio >= 0.45 ? 2.5 : 0;
+  const gapRatio =
+    params.minFvgGap > 0
+      ? Math.max(0, Math.min(1, (params.fvgGap / Math.max(1e-12, params.minFvgGap) - 1) / 2))
+      : 0.3;
+  score += poiPts + otePts + (4 + 5 * gapRatio);
+  const fresh = Math.max(0, Math.min(1, 1 - Math.max(0, params.candlesSinceChoch) / 18));
+  score += 10 * fresh;
+  return Number(Math.max(0, Math.min(100, score)).toFixed(1));
+}
+
+function tryFvgRefinedSlRescue(
+  isBull: boolean,
+  entryPrice: number,
+  rawSlPct: number,
+  liqSafePct: number,
+  minFloorPct: number,
+  matched: ZoneBox,
+  closedBar: OhlcBar,
+  prevBar: OhlcBar,
+  candlesSinceChoch: number,
+  scale: CryptoScale
+): { rescuedSl: number | null } {
+  if (rawSlPct <= liqSafePct || rawSlPct > liqSafePct * 2.0) return { rescuedSl: null };
+  const rng = Math.max(scale.refPrice * 1e-5, closedBar.high - closedBar.low);
+  const body = Math.abs(closedBar.close - closedBar.open);
+  const isDirClose = isBull ? closedBar.close > closedBar.open : closedBar.close < closedBar.open;
+  if (!isDirClose || body / rng < 0.3 || candlesSinceChoch > 18) return { rescuedSl: null };
+  if (matched.high - matched.low < scale.minFvgGap) return { rescuedSl: null };
+
+  const fvgExt = isBull
+    ? Math.min(matched.low, closedBar.low, prevBar.low)
+    : Math.max(matched.high, closedBar.high, prevBar.high);
+  const refSl = rndPrice(isBull ? fvgExt - scale.slBuf : fvgExt + scale.slBuf, scale.digits);
+  const refDist = isBull ? entryPrice - refSl : refSl - entryPrice;
+  const refPct = entryPrice > 0 ? (refDist / entryPrice) * 100 : 99;
+  const minFloorDist = liqSafePct >= minFloorPct ? entryPrice * (minFloorPct / 100) : 0;
+  const finalRefSl =
+    refDist > 0 && refDist < minFloorDist
+      ? rndPrice(isBull ? entryPrice - minFloorDist : entryPrice + minFloorDist, scale.digits)
+      : refSl;
+  const finalRefPct = entryPrice > 0 ? (Math.abs(entryPrice - finalRefSl) / entryPrice) * 100 : 99;
+  if (finalRefPct >= Math.min(minFloorPct, liqSafePct) * 0.7 && finalRefPct <= liqSafePct) {
+    return { rescuedSl: finalRefSl };
+  }
+  return { rescuedSl: null };
 }
 
 interface SmcClosedEvaluation {
@@ -734,13 +970,20 @@ interface SmcClosedEvaluation {
   fvgOk: boolean;
   legFvgs: ZoneBox[];
   retestOk: boolean;
+  poiKind: "OB+FVG" | "FVG" | "OB" | "NONE";
+  retraceRatio: number;
   s6Ok: boolean;
   s7Ok: boolean;
   s8Ok: boolean;
   s9Ok: boolean;
   slPrice: number;
   tpPrice: number;
+  tp1Price: number;
+  tp1Rrr: number;
+  tp2Price: number;
+  tp2Rrr: number;
   rrr: number;
+  qualityScore: number;
   action: "BUY" | "SELL" | "NONE";
 }
 
@@ -808,7 +1051,7 @@ function isM15EquilibriumAligned(isBuy: boolean, m15Bars: OhlcBar[], entryPrice:
   return isBuy ? pos48 <= 0.60 && pos24 <= 0.72 : pos48 >= 0.40 && pos24 >= 0.28;
 }
 
-/** Shared SL/TP bracket & fee-adjusted RRR validation across Strict M5 and M1 LTF entries. */
+/** Shared Dual-TP bracket & fee-adjusted RRR validation across Strict M5 and M1 LTF entries. */
 function finalizeSmcBracket(
   isBull: boolean,
   slAnchor: number,
@@ -819,14 +1062,62 @@ function finalizeSmcBracket(
   minTargetRrr: number,
   scale: CryptoScale,
   minRawSlPct: number,
-  slFloorPct = 0.5
-): { s8Ok: boolean; s9Ok: boolean; slPrice: number; tpPrice: number; rrr: number } {
-  const rawSlPrice = rndPrice(isBull ? slAnchor - scale.slBuf : slAnchor + scale.slBuf, scale.digits);
-  const rawSlDist = isBull ? entryPrice - rawSlPrice : rawSlPrice - entryPrice;
-  const rawSlPct = entryPrice > 0 ? (rawSlDist / entryPrice) * 100 : 99;
+  slFloorPct = 0.5,
+  rescueCtx?: {
+    rawChasing: boolean;
+    matched: ZoneBox;
+    closedBar: OhlcBar;
+    prevBar: OhlcBar;
+    candlesSinceChoch: number;
+  }
+): {
+  s8Ok: boolean;
+  s9Ok: boolean;
+  slPrice: number;
+  tpPrice: number;
+  tp1Price: number;
+  tp1Rrr: number;
+  tp2Price: number;
+  tp2Rrr: number;
+  rrr: number;
+} {
+  let rawSlPrice = rndPrice(isBull ? slAnchor - scale.slBuf : slAnchor + scale.slBuf, scale.digits);
+  let rawSlDist = isBull ? entryPrice - rawSlPrice : rawSlPrice - entryPrice;
+  let rawSlPct = entryPrice > 0 ? (rawSlDist / entryPrice) * 100 : 99;
   const liqSafe = Math.min(maxSlPct, 60 / Math.max(1, leverage));
+
+  if (rescueCtx && !rescueCtx.rawChasing && rawSlPct > liqSafe) {
+    const rescue = tryFvgRefinedSlRescue(
+      isBull,
+      entryPrice,
+      rawSlPct,
+      liqSafe,
+      slFloorPct,
+      rescueCtx.matched,
+      rescueCtx.closedBar,
+      rescueCtx.prevBar,
+      rescueCtx.candlesSinceChoch,
+      scale
+    );
+    if (rescue.rescuedSl !== null) {
+      rawSlPrice = rescue.rescuedSl;
+      rawSlDist = isBull ? entryPrice - rawSlPrice : rawSlPrice - entryPrice;
+      rawSlPct = entryPrice > 0 ? (rawSlDist / entryPrice) * 100 : 99;
+    }
+  }
+
   if (rawSlDist <= 0 || rawSlPct < minRawSlPct || rawSlPct > liqSafe) {
-    return { s8Ok: false, s9Ok: false, slPrice: 0, tpPrice: 0, rrr: 0 };
+    return {
+      s8Ok: false,
+      s9Ok: false,
+      slPrice: 0,
+      tpPrice: 0,
+      tp1Price: 0,
+      tp1Rrr: 0,
+      tp2Price: 0,
+      tp2Rrr: 0,
+      rrr: 0,
+    };
   }
 
   // Enforce mode-calibrated crypto noise breathing floor (0.35% M1 LTF / 0.50% M5 Strict) when maxSl allows
@@ -838,25 +1129,33 @@ function finalizeSmcBracket(
   const slDist = isBull ? entryPrice - slPrice : slPrice - entryPrice;
   const s8Ok = slDist > 0;
 
-  const targ = computeM15OpposingTarget(isBull, m15Bars, entryPrice, slDist, minTargetRrr, scale);
-  const rawTpDist = Math.abs(targ.tpPrice - entryPrice);
-  const cappedTpDist = Math.min(rawTpDist, slDist * 1.75);
-  const finalTpPrice = rndPrice(isBull ? entryPrice + cappedTpDist : entryPrice - cappedTpDist, scale.digits);
-  const actualTpDist = Math.abs(finalTpPrice - entryPrice);
-  const cappedRrr = slDist > 0 ? Number((actualTpDist / slDist).toFixed(2)) : 0;
+  const dual = computeM15OpposingTargets(isBull, m15Bars, entryPrice, slDist, minTargetRrr, scale);
+  const tp1Dist = Math.abs(dual.tp1Price - entryPrice);
+  const tp2Dist = Math.abs(dual.tp2Price - entryPrice);
   const feeEst = entryPrice * 0.0007; // 0.05% taker entry + 0.02% maker TP
-  const netRrr = (actualTpDist - feeEst) / (slDist + feeEst);
+  const netTp1Rrr = (tp1Dist - feeEst) / (slDist + feeEst);
   const minPostWidenRrr = Math.max(1.25, minTargetRrr - 0.1);
   const minNetRrr = Math.max(1.15, minTargetRrr - 0.2);
 
   const s9Ok =
-    targ.tpPrice > 0 &&
-    targ.rrr >= minTargetRrr &&
-    targ.rrr <= 3.5 &&
-    cappedRrr >= minPostWidenRrr &&
-    netRrr >= minNetRrr;
+    dual.structuralFound &&
+    dual.tp1Price > 0 &&
+    dual.tp2Price > 0 &&
+    dual.tp1Rrr >= minPostWidenRrr &&
+    netTp1Rrr >= minNetRrr &&
+    dual.tp2Rrr <= 4.55;
 
-  return { s8Ok, s9Ok, slPrice, tpPrice: finalTpPrice, rrr: cappedRrr };
+  return {
+    s8Ok,
+    s9Ok,
+    slPrice,
+    tpPrice: dual.tp2Price,
+    tp1Price: dual.tp1Price,
+    tp1Rrr: dual.tp1Rrr,
+    tp2Price: dual.tp2Price,
+    tp2Rrr: dual.tp2Rrr,
+    rrr: dual.tp2Rrr,
+  };
 }
 
 interface M1LtfEvaluation {
@@ -866,13 +1165,20 @@ interface M1LtfEvaluation {
   rejIdx: number;
   m1Fvgs: ZoneBox[];
   hasM1Retest: boolean;
+  poiKind: "OB+FVG" | "FVG" | "OB" | "NONE";
+  retraceRatio: number;
   hasM1Rej: boolean;
   s7Ok: boolean;
   s8Ok: boolean;
   s9Ok: boolean;
   slPrice: number;
   tpPrice: number;
+  tp1Price: number;
+  tp1Rrr: number;
+  tp2Price: number;
+  tp2Rrr: number;
   rrr: number;
+  qualityScore: number;
   action: "BUY" | "SELL" | "NONE";
   stepProgress: number;
   sliceStart: number;
@@ -965,13 +1271,20 @@ function evaluateM1LtfRefinement(
       rejIdx: -1,
       m1Fvgs: [],
       hasM1Retest: false,
+      poiKind: "NONE",
+      retraceRatio: 0,
       hasM1Rej: false,
       s7Ok: false,
       s8Ok: false,
       s9Ok: false,
       slPrice: 0,
       tpPrice: 0,
+      tp1Price: 0,
+      tp1Rrr: 0,
+      tp2Price: 0,
+      tp2Rrr: 0,
       rrr: 0,
+      qualityScore: 0,
       action: "NONE",
       stepProgress: 2,
       sliceStart,
@@ -1010,14 +1323,24 @@ function evaluateM1LtfRefinement(
     }
   }
 
+  const m1ObsAll = detectOrderBlocksAndBreakers(m1Slice, scale, Math.max(2, aIdx - 1));
+  const m1Obs = isBull ? m1ObsAll.bullOb : m1ObsAll.bearOb;
+
   let hasM1Retest = false;
+  let poiKind: "OB+FVG" | "FVG" | "OB" | "NONE" = "NONE";
+  let retraceRatio = 0;
   let hasM1Rej = false;
   let s7Ok = false;
   let s8Ok = false;
   let s9Ok = false;
   let slPrice = 0;
   let tpPrice = 0;
+  let tp1Price = 0;
+  let tp1Rrr = 0;
+  let tp2Price = 0;
+  let tp2Rrr = 0;
   let rrr = 0;
+  let qualityScore = 0;
   let action: "BUY" | "SELL" | "NONE" = "NONE";
 
   if (m1Fvgs.length > 0) {
@@ -1054,16 +1377,34 @@ function evaluateM1LtfRefinement(
     }
 
     if (matched) {
-      hasM1Retest = true;
+      poiKind = zonesOverlap(matched, m1Obs, scale.wickBuf) ? "OB+FVG" : "FVG";
+      const pullLoM1 = Math.min(closedM1.low, prevM1.low);
+      const pullHiM1 = Math.max(closedM1.high, prevM1.high);
+      const oteM1 = computeImpulseRetracement(
+        m1Slice,
+        aIdx,
+        trueExtreme,
+        ns - 1,
+        pullHiM1,
+        pullLoM1,
+        isBull,
+        m1MinAmp * 2.0,
+        0.5
+      );
+      retraceRatio = oteM1.retraceRatio;
+      hasM1Retest = oteM1.inZone;
+
       const rng = Math.max(scale.refPrice * 1e-5, closedM1.high - closedM1.low);
       const body = Math.abs(closedM1.close - closedM1.open);
       const lw = Math.min(closedM1.open, closedM1.close) - closedM1.low;
       const uw = closedM1.high - Math.max(closedM1.open, closedM1.close);
-      hasM1Rej = isBull
-        ? (closedM1.close > closedM1.open && body / rng >= 0.25 && closedM1.close >= matched.low) ||
-          (lw / rng >= 0.45 && closedM1.open - closedM1.close <= 0.2 * rng)
-        : (closedM1.close < closedM1.open && body / rng >= 0.25 && closedM1.close <= matched.high) ||
-          (uw / rng >= 0.45 && closedM1.close - closedM1.open <= 0.2 * rng);
+      hasM1Rej =
+        hasM1Retest &&
+        (isBull
+          ? (closedM1.close > closedM1.open && body / rng >= 0.25 && closedM1.close >= matched.low) ||
+            (lw / rng >= 0.45 && closedM1.open - closedM1.close <= 0.2 * rng)
+          : (closedM1.close < closedM1.open && body / rng >= 0.25 && closedM1.close <= matched.high) ||
+            (uw / rng >= 0.45 && closedM1.close - closedM1.open <= 0.2 * rng));
 
       if (hasM1Rej) {
         const followHeld = isBull ? followBar.close >= trueExtreme : followBar.close <= trueExtreme;
@@ -1074,7 +1415,6 @@ function evaluateM1LtfRefinement(
       }
 
       if (s7Ok) {
-        // Anchor directly behind the M1/M5 sweep extreme (matching Forex M1 LTF precision) with a 0.35% crypto noise floor
         const bracket = finalizeSmcBracket(
           isBull,
           trueExtreme,
@@ -1089,11 +1429,29 @@ function evaluateM1LtfRefinement(
         );
         slPrice = bracket.slPrice;
         tpPrice = bracket.tpPrice;
+        tp1Price = bracket.tp1Price;
+        tp1Rrr = bracket.tp1Rrr;
+        tp2Price = bracket.tp2Price;
+        tp2Rrr = bracket.tp2Rrr;
         rrr = bracket.rrr;
         s8Ok = bracket.s8Ok;
         s9Ok = bracket.s9Ok;
         if (bracket.s8Ok && bracket.s9Ok) {
           action = isBull ? "BUY" : "SELL";
+          const liqCapDist = entryPrice * (Math.min(maxSlPct, 60 / Math.max(1, leverage)) / 100);
+          const wickVal = isBull ? lw : uw;
+          qualityScore = computeSmcSignalQuality({
+            targetRrr: bracket.tp2Rrr,
+            slDist: Math.abs(entryPrice - bracket.slPrice),
+            maxSlCap: liqCapDist,
+            rejectionWickRatio: wickVal / rng,
+            bodyCloseDirOk: isBull ? closedM1.close > closedM1.open : closedM1.close < closedM1.open,
+            fvgGap: matched.high - matched.low,
+            minFvgGap: m1MinGap,
+            candlesSinceChoch: Math.max(0, ns - 1 - chochRelIdx),
+            poiKind,
+            retraceRatio,
+          });
         }
       }
     }
@@ -1118,13 +1476,20 @@ function evaluateM1LtfRefinement(
     rejIdx: sliceStart + ns - 1,
     m1Fvgs,
     hasM1Retest,
+    poiKind,
+    retraceRatio,
     hasM1Rej,
     s7Ok,
     s8Ok,
     s9Ok,
     slPrice,
     tpPrice,
+    tp1Price,
+    tp1Rrr,
+    tp2Price,
+    tp2Rrr,
     rrr,
+    qualityScore,
     action,
     stepProgress,
     sliceStart,
@@ -1152,13 +1517,20 @@ function evaluateClosedSmcSetup(
   let chochIdx = -1;
   let fvgOk = false;
   let retestOk = false;
+  let poiKind: "OB+FVG" | "FVG" | "OB" | "NONE" = "NONE";
+  let retraceRatio = 0;
   let s6Ok = false;
   let s7Ok = false;
   let s8Ok = false;
   let s9Ok = false;
   let slPrice = 0;
   let tpPrice = 0;
+  let tp1Price = 0;
+  let tp1Rrr = 0;
+  let tp2Price = 0;
+  let tp2Rrr = 0;
   let rrr = 0;
+  let qualityScore = 0;
   let action: "BUY" | "SELL" | "NONE" = "NONE";
   let legFvgs: ZoneBox[] = [];
 
@@ -1175,7 +1547,7 @@ function evaluateClosedSmcSetup(
       chochLvl = ch.level;
       chochIdx = ch.idx;
 
-      // Step 4: Only FVGs created within the Sweep -> CHoCH impulse leg (+1 follow-through bar) qualify
+      // Step 4: Only FVGs/OBs created within the Sweep -> CHoCH impulse leg (+1 follow-through bar) qualify
       const maxLegIdx = Math.min(closedIdx, ch.idx + 1);
       const lz = detectSmcZones(
         closedBars,
@@ -1185,21 +1557,39 @@ function evaluateClosedSmcSetup(
         isBull ? undefined : sw.sweepExtreme
       );
       legFvgs = (isBull ? lz.bullFvg : lz.bearFvg).filter((z) => z.idx >= sw.sweepIdx && z.idx <= maxLegIdx);
+      const legObs = (isBull ? lz.bullOb : lz.bearOb).filter((z) => z.idx >= sw.sweepIdx && z.idx <= maxLegIdx);
 
-      if (legFvgs.length > 0) {
+      if (legFvgs.length > 0 || legObs.length > 0) {
         fvgOk = true;
-        const matched = checkFvgRetest(closedBar, prevBar, closedIdx, legFvgs, isBull, scale);
+        const poi = checkPoiRetest(closedBar, prevBar, closedIdx, legFvgs, legObs, isBull, scale, undefined, true);
+        const matched = poi.matched;
         if (matched) {
-          retestOk = true;
-          s6Ok = isRejectionConfirmed(closedBar, isBull, scale.refPrice);
+          poiKind = poi.poiKind;
+          const pullLoM5 = Math.min(closedBar.low, prevBar.low);
+          const pullHiM5 = Math.max(closedBar.high, prevBar.high);
+          const ote = computeImpulseRetracement(
+            closedBars,
+            sw.sweepIdx,
+            sw.sweepExtreme,
+            closedIdx,
+            pullHiM5,
+            pullLoM5,
+            isBull,
+            scale.minStructDepth * 2.0,
+            0.5
+          );
+          retraceRatio = ote.retraceRatio;
+          retestOk = ote.inZone;
+          s6Ok = retestOk && isRejectionConfirmed(closedBar, isBull, scale.refPrice);
           if (s6Ok) {
-            const closeConfirmed = isBull
-              ? closedBar.close >= matched.low && entryPrice <= matched.high + scale.maxChaseDist
-              : closedBar.close <= matched.high && entryPrice >= matched.low - scale.maxChaseDist;
+            const closeConfirmed = isBull ? closedBar.close >= matched.low : closedBar.close <= matched.high;
             s7Ok = closeConfirmed && isM15EquilibriumAligned(isBull, m15Bars, entryPrice);
           }
           if (s7Ok) {
             const slAnchor = computeProtectedSweepAnchor(closedBars, closedIdx, sw.sweepExtreme, isBull, scale);
+            const rawChasing = isBull
+              ? entryPrice > matched.high + scale.maxChaseDist
+              : entryPrice < matched.low - scale.maxChaseDist;
             const bracket = finalizeSmcBracket(
               isBull,
               slAnchor,
@@ -1209,15 +1599,44 @@ function evaluateClosedSmcSetup(
               leverage,
               minTargetRrr,
               scale,
-              0.35
+              0.35,
+              0.5,
+              {
+                rawChasing,
+                matched,
+                closedBar,
+                prevBar,
+                candlesSinceChoch: Math.max(0, closedIdx - chochIdx),
+              }
             );
             slPrice = bracket.slPrice;
             tpPrice = bracket.tpPrice;
+            tp1Price = bracket.tp1Price;
+            tp1Rrr = bracket.tp1Rrr;
+            tp2Price = bracket.tp2Price;
+            tp2Rrr = bracket.tp2Rrr;
             rrr = bracket.rrr;
             s8Ok = bracket.s8Ok;
             s9Ok = bracket.s9Ok;
             if (bracket.s8Ok && bracket.s9Ok) {
               action = isBull ? "BUY" : "SELL";
+              const rng = Math.max(scale.refPrice * 1e-5, closedBar.high - closedBar.low);
+              const wickVal = isBull
+                ? Math.min(closedBar.open, closedBar.close) - closedBar.low
+                : closedBar.high - Math.max(closedBar.open, closedBar.close);
+              const liqCapDist = entryPrice * (Math.min(maxSlPct, 60 / Math.max(1, leverage)) / 100);
+              qualityScore = computeSmcSignalQuality({
+                targetRrr: bracket.tp2Rrr,
+                slDist: Math.abs(entryPrice - bracket.slPrice),
+                maxSlCap: liqCapDist,
+                rejectionWickRatio: wickVal / rng,
+                bodyCloseDirOk: isBull ? closedBar.close > closedBar.open : closedBar.close < closedBar.open,
+                fvgGap: matched.high - matched.low,
+                minFvgGap: scale.minFvgGap,
+                candlesSinceChoch: Math.max(0, closedIdx - chochIdx),
+                poiKind,
+                retraceRatio,
+              });
             }
           }
         }
@@ -1237,20 +1656,27 @@ function evaluateClosedSmcSetup(
     fvgOk,
     legFvgs,
     retestOk,
+    poiKind,
+    retraceRatio,
     s6Ok,
     s7Ok,
     s8Ok,
     s9Ok,
     slPrice,
     tpPrice,
+    tp1Price,
+    tp1Rrr,
+    tp2Price,
+    tp2Rrr,
     rrr,
+    qualityScore,
     action,
   };
 }
 
 /**
- * Computes real-time 9-Step Telemetry + M5/M1 Candlestick Feed + Active SMC Zones (FVG, iFVG, OB, BREAKER)
- * for ANY searched Binance coin on-the-fly, combining Strict M5 with Forex-style M1 LTF Refinement.
+ * Computes real-time 6/7-Condition Telemetry + M5/M1 Candlestick Feed + Active SMC Zones (FVG, iFVG, OB, BREAKER)
+ * + Fib 50-78.6% OTE + Dual M15 Targets (TP1/TP2) for ANY searched Binance coin on-the-fly.
  */
 export function analyzeLiveSmcTelemetry(
   symbol: string,
@@ -1259,7 +1685,8 @@ export function analyzeLiveSmcTelemetry(
   maxSlPct = 1.2,
   leverage = 5,
   minTargetRrr = 1.35,
-  m1Bars?: OhlcBar[]
+  m1Bars?: OhlcBar[],
+  m1LtfEnabled = true
 ) {
   const symUpper = resolveBinanceSymbol(symbol);
   if (!m5Bars.length || !m15Bars.length) {
@@ -1270,7 +1697,14 @@ export function analyzeLiveSmcTelemetry(
       livePrice: 0,
       slPrice: 0,
       tpPrice: 0,
+      tp1Price: 0,
+      tp1Rrr: 0,
+      tp2Price: 0,
+      tp2Rrr: 0,
       rrr: 0,
+      qualityScore: 0,
+      poiKind: "NONE" as const,
+      retraceRatio: 0,
       stepProgress: 0,
       stepTotal: 7,
       executionMode: "M5_STRICT" as const,
@@ -1281,13 +1715,35 @@ export function analyzeLiveSmcTelemetry(
   const closedBars = m5Bars.length > 20 ? m5Bars.slice(0, -1) : m5Bars;
   const closedIdx = closedBars.length - 1;
   const livePrice =
-    m1Bars && m1Bars.length > 0 ? m1Bars[m1Bars.length - 1]!.close : m5Bars[m5Bars.length - 1]!.close;
+    m1LtfEnabled && m1Bars && m1Bars.length > 0 ? m1Bars[m1Bars.length - 1]!.close : m5Bars[m5Bars.length - 1]!.close;
   const scale = computeCryptoScale(livePrice);
   const allZones = detectSmcZones(m5Bars, scale, 0);
 
   const ev = evaluateClosedSmcSetup(closedBars, m15Bars, livePrice, maxSlPct, leverage, minTargetRrr, scale);
   const { m15Bias, isBull, isBear, hasSweep, sw } = ev;
-  let { chochOk, chochLvl, chochIdx, fvgOk, legFvgs, retestOk, s6Ok, s7Ok, s8Ok, s9Ok, slPrice, tpPrice, rrr, action } = ev;
+  let {
+    chochOk,
+    chochLvl,
+    chochIdx,
+    fvgOk,
+    legFvgs,
+    retestOk,
+    poiKind,
+    retraceRatio,
+    s6Ok,
+    s7Ok,
+    s8Ok,
+    s9Ok,
+    slPrice,
+    tpPrice,
+    tp1Price,
+    tp1Rrr,
+    tp2Price,
+    tp2Rrr,
+    rrr,
+    qualityScore,
+    action,
+  } = ev;
 
   const m5StreamlinedScore = [
     isBull || isBear,
@@ -1298,9 +1754,9 @@ export function analyzeLiveSmcTelemetry(
     s8Ok,
     s9Ok,
   ].filter(Boolean).length;
-  const m1ClosedBars = m1Bars && m1Bars.length > 25 ? m1Bars.slice(0, -1) : m1Bars ?? [];
+  const m1ClosedBars = m1LtfEnabled && m1Bars && m1Bars.length > 25 ? m1Bars.slice(0, -1) : m1LtfEnabled ? m1Bars ?? [] : [];
   const m1Ev =
-    ev.action === "NONE" && (isBull || isBear) && hasSweep && m1ClosedBars.length >= 25
+    m1LtfEnabled && ev.action === "NONE" && (isBull || isBear) && hasSweep && m1ClosedBars.length >= 25
       ? evaluateM1LtfRefinement(isBull, closedBars, m15Bars, m1ClosedBars, sw, livePrice, maxSlPct, leverage, minTargetRrr, scale)
       : null;
 
@@ -1316,7 +1772,7 @@ export function analyzeLiveSmcTelemetry(
     : 0;
 
   const useM1Telemetry = Boolean(
-    m1Ev && (m1Ev.action !== "NONE" || !ev.chochOk || m1StreamlinedScore / 6 >= m5StreamlinedScore / 7)
+    m1LtfEnabled && m1Ev && (m1Ev.action !== "NONE" || !ev.chochOk || m1StreamlinedScore / 6 >= m5StreamlinedScore / 7)
   );
   if (useM1Telemetry && m1Ev) {
     chochOk = m1Ev.hasM1Choch;
@@ -1325,13 +1781,28 @@ export function analyzeLiveSmcTelemetry(
     fvgOk = m1Ev.m1Fvgs.length > 0;
     legFvgs = m1Ev.m1Fvgs;
     retestOk = m1Ev.hasM1Retest;
+    poiKind = m1Ev.poiKind;
+    retraceRatio = m1Ev.retraceRatio;
     s6Ok = m1Ev.hasM1Rej;
     s7Ok = m1Ev.s7Ok;
     s8Ok = m1Ev.s8Ok;
     s9Ok = m1Ev.s9Ok;
     if (m1Ev.slPrice > 0) slPrice = m1Ev.slPrice;
-    if (m1Ev.tpPrice > 0) tpPrice = m1Ev.tpPrice;
+    if (m1Ev.tp1Price > 0) {
+      tp1Price = m1Ev.tp1Price;
+      tp1Rrr = m1Ev.tp1Rrr;
+    }
+    if (m1Ev.tp2Price > 0) {
+      tp2Price = m1Ev.tp2Price;
+      tp2Rrr = m1Ev.tp2Rrr;
+      tpPrice = m1Ev.tp2Price;
+      rrr = m1Ev.tp2Rrr;
+    } else if (m1Ev.tpPrice > 0) {
+      tpPrice = m1Ev.tpPrice;
+      tp2Price = m1Ev.tpPrice;
+    }
     if (m1Ev.rrr > 0) rrr = m1Ev.rrr;
+    if (m1Ev.qualityScore > 0) qualityScore = m1Ev.qualityScore;
     action = m1Ev.action;
   }
 
@@ -1339,7 +1810,7 @@ export function analyzeLiveSmcTelemetry(
   const swTime = hasSweep && sw.sweepIdx >= 0 && sw.sweepIdx < closedBars.length ? closedBars[sw.sweepIdx]!.time : 0;
   const sweepKey = hasSweep && swTime > 0 ? `${isBull ? "B" : "S"}:${swTime}` : "";
 
-  if (tpPrice <= 0 && (isBull || isBear)) {
+  if ((tp2Price <= 0 || tp1Price <= 0) && (isBull || isBear)) {
     const estAnchor = hasSweep
       ? useM1Telemetry
         ? sw.sweepExtreme
@@ -1349,10 +1820,42 @@ export function analyzeLiveSmcTelemetry(
     const estSlDist = hasSweep
       ? Math.max(minEstFloor, Math.abs(livePrice - estAnchor) + scale.slBuf)
       : minEstFloor;
+    if (slPrice <= 0 && hasSweep) {
+      const estRawSl = rndPrice(isBull ? estAnchor - scale.slBuf : estAnchor + scale.slBuf, scale.digits);
+      slPrice = Math.abs(livePrice - estRawSl) < minEstFloor
+        ? rndPrice(isBull ? livePrice - minEstFloor : livePrice + minEstFloor, scale.digits)
+        : estRawSl;
+    }
     if (estSlDist > 0) {
-      const est = computeM15OpposingTarget(isBull, m15Bars, livePrice, estSlDist, minTargetRrr, scale);
-      tpPrice = est.tpPrice;
-      rrr = est.rrr;
+      const dualEst = computeM15OpposingTargets(isBull, m15Bars, livePrice, estSlDist, minTargetRrr, scale);
+      if (tp1Price <= 0) {
+        tp1Price = dualEst.tp1Price;
+        tp1Rrr = dualEst.tp1Rrr;
+      }
+      if (tp2Price <= 0) {
+        tp2Price = dualEst.tp2Price;
+        tp2Rrr = dualEst.tp2Rrr;
+        tpPrice = dualEst.tp2Price;
+        rrr = dualEst.tp2Rrr;
+      }
+    }
+  }
+
+  // Build active Fib Swing metadata (0..100%) matching Forex SmcChartOverlay fib_swing contract
+  let fibSwing: { fib_100: number; fib_0: number; is_bull: boolean } | undefined;
+  if (isBull || isBear) {
+    const srcBars = useM1Telemetry && m1ClosedBars.length >= 12 ? m1ClosedBars : closedBars;
+    const sub = srcBars.slice(-30);
+    if (sub.length >= 6) {
+      const sweepVal = hasSweep && sw.sweepExtreme > 0 ? sw.sweepExtreme : isBull ? Math.min(...sub.map((b) => b.low)) : Math.max(...sub.map((b) => b.high));
+      const oppVal = isBull ? Math.max(...sub.map((b) => b.high)) : Math.min(...sub.map((b) => b.low));
+      if (Math.abs(oppVal - sweepVal) > 0) {
+        fibSwing = {
+          fib_100: rndPrice(sweepVal, scale.digits),
+          fib_0: rndPrice(oppVal, scale.digits),
+          is_bull: isBull,
+        };
+      }
     }
   }
 
@@ -1411,6 +1914,12 @@ export function analyzeLiveSmcTelemetry(
 
   const bullFvgArr = (!useM1Telemetry && fvgOk && isBull ? legFvgs : allZones.bullFvg).map((z) => [z.low, z.high]);
   const bearFvgArr = (!useM1Telemetry && fvgOk && isBear ? legFvgs : allZones.bearFvg).map((z) => [z.low, z.high]);
+  const bullIfvgArr = allZones.bullIfvg.map((z) => [z.low, z.high]);
+  const bearIfvgArr = allZones.bearIfvg.map((z) => [z.low, z.high]);
+  const bullObArr = allZones.bullOb.map((z) => [z.low, z.high]);
+  const bearObArr = allZones.bearOb.map((z) => [z.low, z.high]);
+  const bullBreakerArr = allZones.bullBreaker.map((z) => [z.low, z.high]);
+  const bearBreakerArr = allZones.bearBreaker.map((z) => [z.low, z.high]);
   const m1BullFvgArr = m1Ev && isBull ? m1Ev.m1Fvgs.map((z) => [z.low, z.high]) : [];
   const m1BearFvgArr = m1Ev && isBear ? m1Ev.m1Fvgs.map((z) => [z.low, z.high]) : [];
 
@@ -1453,11 +1962,22 @@ export function analyzeLiveSmcTelemetry(
   pushRaw(allZones.bullBreaker, "bullish_breaker");
   pushRaw(allZones.bearBreaker, "bearish_breaker");
 
+  const oteStr = retraceRatio > 0 ? ` @ ${(retraceRatio * 100).toFixed(0)}% OTE` : "";
+  const poiStr = poiKind !== "NONE" ? `${poiKind}${oteStr}` : "Retested";
+  const sweepPriceOut = hasSweep ? rndPrice(sw.sweepExtreme, scale.digits) : 0;
+
   return {
     livePrice,
     slPrice,
     tpPrice,
-    rrr,
+    tp1Price,
+    tp1Rrr,
+    tp2Price,
+    tp2Rrr,
+    rrr: tp2Rrr || rrr,
+    qualityScore,
+    poiKind,
+    retraceRatio,
     stepProgress,
     stepTotal,
     executionMode,
@@ -1468,7 +1988,7 @@ export function analyzeLiveSmcTelemetry(
       symbol: symUpper,
       m15_bias: m15Bias === "BULLISH" ? "BULLISH 🟢" : m15Bias === "BEARISH" ? "BEARISH 🔴" : "NEUTRAL ⚪",
       sweep_status: hasSweep ? "PASS 🟢 (M5 Sweep)" : "FAIL ⚪",
-      sweep_price: hasSweep ? rndPrice(sw.sweepExtreme, scale.digits) : 0,
+      sweep_price: sweepPriceOut,
       choch_status: chochOk
         ? useM1Telemetry
           ? "PASS 🟢 (M1 CHoCH)"
@@ -1477,20 +1997,37 @@ export function analyzeLiveSmcTelemetry(
         ? "WAITING ⚪ (Awaiting Break)"
         : "FAIL ⚪",
       choch_price: (chochOk || hasSweep) && chochLvl > 0 ? rndPrice(chochLvl, scale.digits) : 0,
-      fvg_status: fvgOk ? `PASS 🟢 (${legFvgs.length} ${useM1Telemetry ? "M1 " : ""}FVG)` : "FAIL ⚪",
-      retest_status: retestOk ? `PASS 🟢 (${useM1Telemetry ? "M1 " : ""}Retested)` : "FAIL ⚪",
+      fvg_status: fvgOk ? `PASS 🟢 (${legFvgs.length} ${useM1Telemetry ? "M1 " : ""}${poiKind !== "NONE" ? poiKind : "FVG/OB"})` : "FAIL ⚪",
+      retest_status: retestOk ? `PASS 🟢 (${useM1Telemetry ? "M1 " : ""}${poiStr})` : "FAIL ⚪",
       s6_status: s6Ok ? `PASS 🟢 (${useM1Telemetry ? "M1 " : ""}Rejection)` : "FAIL ⚪",
       s7_status: s7Ok ? "PASS 🟢 (Confirmed)" : "FAIL ⚪",
       s8_status: s8Ok ? `PASS 🟢 (SL Protected)` : "",
-      s9_status: s9Ok ? `PASS 🟢 (${rrr}R M15 Target)` : "",
+      s9_status: s9Ok ? `PASS 🟢 (TP1 ${tp1Rrr}R / TP2 ${tp2Rrr}R M15 Target)` : "",
       action,
       fvg_bounds_json: JSON.stringify({
         bullish_fvg: bullFvgArr,
         bearish_fvg: bearFvgArr,
+        bullish_ifvg: bullIfvgArr,
+        bearish_ifvg: bearIfvgArr,
+        bullish_ob: bullObArr,
+        bearish_ob: bearObArr,
+        bullish_breaker: bullBreakerArr,
+        bearish_breaker: bearBreakerArr,
         m1_bullish_fvg: m1BullFvgArr,
         m1_bearish_fvg: m1BearFvgArr,
-        opposing_tp: tpPrice,
+        opposing_tp: tp2Price || tpPrice,
+        tp_price: tp2Price || tpPrice,
+        tp1_price: tp1Price,
+        tp2_price: tp2Price || tpPrice,
+        tp1_rrr: tp1Rrr,
+        tp2_rrr: tp2Rrr || rrr,
         sl_price: slPrice,
+        sweep_price: sweepPriceOut,
+        fib_swing: fibSwing,
+        quality_score: qualityScore,
+        poi_kind: poiKind,
+        retrace_ratio: retraceRatio,
+        conditions_count: stepTotal,
         step_progress: stepProgress,
         step_total: stepTotal,
         execution_mode: executionMode,
@@ -1518,6 +2055,7 @@ export interface CryptoBacktestParams {
   minRrr: number;
   sessionFilterEnabled: boolean;
   breakevenEnabled: boolean;
+  m1LtfEnabled?: boolean;
 }
 
 export interface CryptoTradeSim {
@@ -1594,6 +2132,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
     minRrr,
     sessionFilterEnabled,
     breakevenEnabled,
+    m1LtfEnabled = true,
   } = params;
 
   const binSym = resolveBinanceSymbol(symbol);
@@ -1615,6 +2154,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
     slPrice: number;
     initialSlPrice: number;
     slDist: number;
+    tp1Price: number;
     tpPrice: number;
     targetRrr: number;
     breakevenApplied: boolean;
@@ -1684,7 +2224,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
     const isLong = openPos.type === "BUY";
 
     const takePartialTp1 = (pos: OpenPos) => {
-      const tp1Price = isLong ? pos.entryPrice + pos.slDist * 0.85 : pos.entryPrice - pos.slDist * 0.85;
+      const tp1Price = pos.tp1Price > 0 ? pos.tp1Price : isLong ? pos.entryPrice + pos.slDist * 1.6 : pos.entryPrice - pos.slDist * 1.6;
       const partialQty = posInitialQty * 0.5;
       const pGross = (isLong ? tp1Price - pos.entryPrice : pos.entryPrice - tp1Price) * partialQty;
       const pFees = (pos.entryPrice + tp1Price) * partialQty * feeRate;
@@ -1705,11 +2245,13 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
       }
       exitPrice = openPos.tpPrice;
       reason = "TP_HIT";
-    } else if (breakevenEnabled && !posPartialTaken) {
-      const bestFav = isLong ? currBar.high - openPos.entryPrice : openPos.entryPrice - currBar.low;
-      if (bestFav >= openPos.slDist * 0.85) {
-        takePartialTp1(openPos);
-      }
+    } else if (
+      breakevenEnabled &&
+      !posPartialTaken &&
+      openPos.tp1Price > 0 &&
+      (isLong ? currBar.high >= openPos.tp1Price : currBar.low <= openPos.tp1Price)
+    ) {
+      takePartialTp1(openPos);
     }
 
     if (exitPrice !== null && reason !== null) {
@@ -1723,6 +2265,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
   const tryOpenSimPosition = (
     action: "BUY" | "SELL",
     slPrice: number,
+    tp1Price: number,
     tpPrice: number,
     targetRrr: number,
     entryPrice: number,
@@ -1746,6 +2289,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
       slPrice,
       initialSlPrice: slPrice,
       slDist,
+      tp1Price: tp1Price > 0 ? tp1Price : tpPrice,
       tpPrice,
       targetRrr,
       breakevenApplied: false,
@@ -1757,7 +2301,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
     return true;
   };
 
-  const useM1Hybrid = Boolean(m1Bars && m1Bars.length >= 160 && m5Bars.length >= 50);
+  const useM1Hybrid = Boolean(m1LtfEnabled && m1Bars && m1Bars.length >= 160 && m5Bars.length >= 50);
   let handoffM1Idx = 120;
   let handoffTimeMs = Infinity;
   if (useM1Hybrid && m1Bars) {
@@ -1790,7 +2334,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
     if (ev.action === "BUY" || ev.action === "SELL") {
       const swTime = ev.hasSweep && ev.sw.sweepIdx >= 0 && ev.sw.sweepIdx < m5Slice.length ? m5Slice[ev.sw.sweepIdx]!.time : 0;
       const sweepKey = swTime > 0 ? `${ev.isBull ? "B" : "S"}:${swTime}` : undefined;
-      tryOpenSimPosition(ev.action, ev.slPrice, ev.tpPrice, ev.rrr, entryPrice, entryBar.time, "M5", sweepKey);
+      tryOpenSimPosition(ev.action, ev.slPrice, ev.tp1Price, ev.tpPrice, ev.rrr, entryPrice, entryBar.time, "M5", sweepKey);
     }
   }
 
@@ -1871,7 +2415,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
         cachedState.scale
       );
       if (evM5.action === "BUY" || evM5.action === "SELL") {
-        if (tryOpenSimPosition(evM5.action, evM5.slPrice, evM5.tpPrice, evM5.rrr, entryPrice, nextM1.time, "M5", cachedState.sweepKey)) {
+        if (tryOpenSimPosition(evM5.action, evM5.slPrice, evM5.tp1Price, evM5.tpPrice, evM5.rrr, entryPrice, nextM1.time, "M5", cachedState.sweepKey)) {
           continue;
         }
       }
@@ -1890,7 +2434,7 @@ export function runCryptoSmcBacktest(params: CryptoBacktestParams) {
         cachedState.scale
       );
       if (m1Ev && (m1Ev.action === "BUY" || m1Ev.action === "SELL")) {
-        tryOpenSimPosition(m1Ev.action, m1Ev.slPrice, m1Ev.tpPrice, m1Ev.rrr, entryPrice, nextM1.time, "M1", cachedState.sweepKey);
+        tryOpenSimPosition(m1Ev.action, m1Ev.slPrice, m1Ev.tp1Price, m1Ev.tpPrice, m1Ev.rrr, entryPrice, nextM1.time, "M1", cachedState.sweepKey);
       }
     }
   }

@@ -182,7 +182,8 @@ export const GetConfigResponse = zod.object({
   "session2Enabled": zod.boolean().optional(),
   "session2StartHour": zod.number().optional(),
   "session2EndHour": zod.number().optional(),
-  "isBotRunning": zod.boolean().optional()
+  "isBotRunning": zod.boolean().optional(),
+  "m1LtfEnabled": zod.boolean().optional()
 });
 
 export const UpdateConfigBody = zod.object({
@@ -217,6 +218,7 @@ export const UpdateConfigBody = zod.object({
   "session2Enabled": zod.boolean().optional(),
   "session2StartHour": zod.coerce.number().optional(),
   "session2EndHour": zod.coerce.number().optional(),
+  "m1LtfEnabled": zod.boolean().optional(),
 });
 
 export const UpdateConfigResponse = GetConfigResponse.extend({

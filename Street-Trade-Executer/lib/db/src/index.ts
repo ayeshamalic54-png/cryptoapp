@@ -64,6 +64,7 @@ export const botStateTable = pgTable("bot_state", {
   session2StartHour: numeric("session2_start_hour", { precision: 4, scale: 2 }).default("18.00"),
   session2EndHour: numeric("session2_end_hour", { precision: 4, scale: 2 }).default("22.00"),
   isBotRunning: boolean("is_bot_running").default(true),
+  m1LtfEnabled: boolean("m1_ltf_enabled").default(true),
   metricsResetAt: timestamp("metrics_reset_at"),
   favoritePairs: text("favorite_pairs").default("[]"),
 });
@@ -77,6 +78,7 @@ export const tradesTable = pgTable("trades", {
   closePrice: numeric("close_price", { precision: 20, scale: 8 }),
   sl: numeric("sl", { precision: 20, scale: 8 }),
   tp: numeric("tp", { precision: 20, scale: 8 }),
+  tp1: numeric("tp1", { precision: 20, scale: 8 }),
   profit: numeric("profit", { precision: 15, scale: 2 }),
   entryTime: timestamp("entry_time").notNull(),
   closeTime: timestamp("close_time"),
@@ -98,6 +100,15 @@ export const signalsTable = pgTable("signals", {
   zScore: numeric("z_score", { precision: 10, scale: 4 }).notNull(),
   obi: numeric("obi", { precision: 10, scale: 4 }).notNull(),
   action: varchar("action", { length: 20 }).notNull(),
+  sl: numeric("sl", { precision: 20, scale: 8 }),
+  tp1: numeric("tp1", { precision: 20, scale: 8 }),
+  tp2: numeric("tp2", { precision: 20, scale: 8 }),
+  executionMode: varchar("execution_mode", { length: 20 }).default("M5_STRICT"),
+  qualityScore: numeric("quality_score", { precision: 6, scale: 2 }).default("0"),
+  signalStatus: varchar("signal_status", { length: 30 }).default("EXECUTED"),
+  signalLots: numeric("signal_lots", { precision: 18, scale: 6 }).default("0"),
+  poiKind: varchar("poi_kind", { length: 20 }).default("FVG"),
+  retraceRatio: numeric("retrace_ratio", { precision: 8, scale: 4 }).default("0"),
 });
 
 export const fvgZonesTable = pgTable("fvg_zones", {

@@ -97,6 +97,7 @@ router.get("/dashboard", async (req, res) => {
         current: liveMark && liveMark > 0 ? liveMark : Number(t.closePrice ?? t.entryPrice),
         sl: t.sl != null ? Number(t.sl) : 0,
         tp: t.tp != null ? Number(t.tp) : 0,
+        tp1: (t as any).tp1 != null ? Number((t as any).tp1) : (t.tp != null ? Number(t.tp) : 0),
         profit: Number(t.profit ?? 0),
         comment: t.comment ?? "",
       };
@@ -175,6 +176,7 @@ router.get("/dashboard", async (req, res) => {
       session2StartHour: Number(botState?.session2StartHour ?? 18),
       session2EndHour: Number(botState?.session2EndHour ?? 22),
       isBotRunning: Boolean(botState?.isBotRunning ?? true),
+      m1LtfEnabled: Boolean((botState as any)?.m1LtfEnabled ?? true),
       activePositions: openPositions,
       recentTrades: recentClosedTrades,
       activeZones,
@@ -280,6 +282,7 @@ router.get("/smc_telemetry", async (req, res) => {
       }
 
       const botRow = (await db.select().from(botStateTable).limit(1))[0];
+      const m1Enabled = Boolean((botRow as any)?.m1LtfEnabled ?? true);
       const live = analyzeLiveSmcTelemetry(
         m5Res.resolvedSymbol,
         m5Res.bars,
@@ -287,7 +290,8 @@ router.get("/smc_telemetry", async (req, res) => {
         Number(botRow?.maxSlPct ?? 1.2),
         Number(botRow?.leverage ?? 5),
         1.35,
-        m1Res.bars
+        m1Res.bars,
+        m1Enabled
       );
       return res.json({
         telemetry: live.telemetry,

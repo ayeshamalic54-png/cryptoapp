@@ -36,6 +36,7 @@ const configSchema = z.object({
   guardianShieldPct: z.coerce.number().min(0.5).max(10),
   initialBalance: z.coerce.number().min(10),
   autoExecute: z.boolean(),
+  m1LtfEnabled: z.boolean(),
   riskLimitsEnabled: z.boolean(),
   maxDailyTrades: z.coerce.number().min(1).max(100),
 });
@@ -62,6 +63,7 @@ export default function Config() {
   const [confirmPass, setConfirmPass] = useState("");
   const [discordTesting, setDiscordTesting] = useState(false);
   const [togglingAutoExec, setTogglingAutoExec] = useState(false);
+  const [togglingM1Ltf, setTogglingM1Ltf] = useState(false);
 
   const { data: config, isLoading } = useGetConfig({ query: { queryKey: getGetConfigQueryKey() } });
   const updateConfig = useUpdateConfig();
@@ -80,6 +82,7 @@ export default function Config() {
       guardianShieldPct: 1.8,
       initialBalance: 10000,
       autoExecute: true,
+      m1LtfEnabled: true,
       riskLimitsEnabled: true,
       maxDailyTrades: 10,
     },
@@ -99,6 +102,7 @@ export default function Config() {
           guardianShieldPct: Number(config.guardianShieldPct ?? 1.8),
           initialBalance: Number(config.initialBalance ?? 10000),
           autoExecute: Boolean(config.autoExecute ?? true),
+          m1LtfEnabled: Boolean((config as any).m1LtfEnabled ?? true),
           riskLimitsEnabled: Boolean(config.riskLimitsEnabled ?? true),
           maxDailyTrades: Number(config.maxDailyTrades ?? 10),
         }
@@ -441,6 +445,56 @@ export default function Config() {
                   <CardContent className="space-y-4">
                     <FormField
                       control={form.control}
+                      name="m1LtfEnabled"
+                      render={({ field }) => (
+                        <FormItem>
+                          <div className={cn("flex items-center justify-between p-3 rounded border", field.value ? "bg-violet-500/10 border-violet-500/35" : "bg-zinc-950/60 border-border")}>
+                            <div>
+                              <FormLabel className="text-xs uppercase font-mono flex items-center gap-1.5 text-violet-300">
+                                ⚡ M1 LTF Refinement (6-Cond Sniper)
+                              </FormLabel>
+                              <FormDescription className="text-[11px]">
+                                When ON, uses M1 CHoCH + POI after M5 Sweep for tighter sweeps &amp; faster sniper fills.
+                              </FormDescription>
+                            </div>
+                            <FormControl>
+                              <Switch
+                                checked={field.value}
+                                disabled={isReadOnly || togglingM1Ltf}
+                                onCheckedChange={async (checked) => {
+                                  field.onChange(checked);
+                                  setTogglingM1Ltf(true);
+                                  try {
+                                    const res = await fetch(getApiUrl("/api/toggle-m1-ltf"), {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ m1LtfEnabled: checked }),
+                                    });
+                                    if (!res.ok) throw new Error("Failed to toggle M1 LTF Refinement");
+                                    queryClient.invalidateQueries({ queryKey: getGetConfigQueryKey() });
+                                    queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
+                                    toast({
+                                      title: checked ? "⚡ M1 LTF 6-Cond Engine ENABLED" : "🛡️ Strict M5 7-Cond Mode ACTIVE",
+                                      description: checked
+                                        ? "Bot will scan both M5 Strict and 1-Minute LTF Sniper entries."
+                                        : "Bot restricted strictly to M15+M5 7-Condition institutional setups.",
+                                    });
+                                  } catch (err: any) {
+                                    field.onChange(!checked);
+                                    toast({ title: "Toggle Error", description: err?.message, variant: "destructive" });
+                                  } finally {
+                                    setTogglingM1Ltf(false);
+                                  }
+                                }}
+                              />
+                            </FormControl>
+                          </div>
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
                       name="autoExecute"
                       render={({ field }) => (
                         <FormItem>
@@ -526,15 +580,17 @@ export default function Config() {
                       </div>
                       {[
                         "Kalman / Z-Score Strategy — RETIRED (OFF)",
-                        "3-Part TP1/TP2/TP3 Split — REPLACED BY SINGLE M15 TP (OFF)",
+                        "Fixed 3-Part Grid Splits — UPGRADED TO DUAL M15 TP1 (50% Book) + TP2 (50% Runner)",
                         "Knife / Velocity Filter — DISABLED (OFF)",
                         "Order Book Imbalance (OBI) — DISABLED (OFF)",
                         "Volatility Threshold Expansion — DISABLED (OFF)",
-                        "Trailing Stop & Adverse Exit — DISABLED (One-Time BE Only)",
+                        "Adverse Early Trailing Exit — DISABLED (Fee-Neutral +0.05% BE At TP1 Only)",
                       ].map((txt) => (
-                        <div key={txt} className="flex items-center justify-between text-[11px] font-mono px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800/80 text-zinc-500">
+                        <div key={txt} className="flex items-center justify-between text-[11px] font-mono px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800/80 text-zinc-500 gap-2">
                           <span>{txt.split(" — ")[0]}</span>
-                          <Badge variant="outline" className="text-[9px] bg-rose-500/10 text-rose-400 border-rose-500/20">OFF</Badge>
+                          <Badge variant="outline" className={cn("text-[9px] shrink-0", txt.includes("UPGRADED") ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-rose-500/10 text-rose-400 border-rose-500/20")}>
+                            {txt.includes("UPGRADED") ? "DUAL TP" : "OFF"}
+                          </Badge>
                         </div>
                       ))}
                     </div>
@@ -599,15 +655,15 @@ export default function Config() {
             </Badge>
           </div>
           <CardDescription className="text-xs">
-            Sends instant @everyone mobile push notifications + Entry / SL / TP / RRR / Leverage / PKT Time cards directly from Render (isolated from your Forex Discord channel).
+            Sends rich @everyone mobile push notifications + Entry / SL / Dual TP1 (50%) &amp; TP2 (50% Runner) / Quality / Leverage / USDT Risk cards directly from Render (isolated from Forex Discord).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="rounded border border-border bg-zinc-950/70 p-3 font-mono text-[11px] text-zinc-300 space-y-1">
-            <div className="text-indigo-400 font-bold">Sample Signal Pattern Preview:</div>
-            <div>@everyone 🟢 [BTCUSDT] MARKET LONG (BUY) · 5x ISOLATED USDT-M</div>
-            <div>📌 Entry: Market Price | 🛑 SL (-0.80%) | 🎯 TP (+2.40% · 1:3.0 RRR)</div>
-            <div>⚙️ Pure M1/M5 SMC + M15 Structure + One-Time Fee-Safe Breakeven + Close PnL Card (PKT)</div>
+          <div className="rounded border border-cyan-500/25 bg-zinc-950/80 p-3 font-mono text-[11px] text-zinc-200 space-y-1">
+            <div className="text-cyan-400 font-bold">Sample Attractive USDT Discord Card Preview:</div>
+            <div>⚡ [CRYPTO 6/7-COND SMC] 🟢 MARKET LONG (BUY) · BTCUSDT (5x · Quality 91.5/100)</div>
+            <div>📥 Entry: $91,500.00 USDT | ⛔ SL: $90,951.00 USDT (-0.60%) | POI: OB+FVG (62% OTE)</div>
+            <div>🎯 TP1 (50% Partial): $92,598.00 USDT (2.00R) · 🚀 TP2 (50% Runner): $93,421.50 USDT (3.50R)</div>
           </div>
           <Button
             type="button"

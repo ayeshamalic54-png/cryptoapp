@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { db, botStateTable } from "@workspace/db";
 import { analyzeLiveSmcTelemetry, resolveBinanceSymbol, type OhlcBar } from "../lib/smcEngine";
 import { getHostCooldownState, recordBinanceResponse } from "../lib/binanceRateLimit";
 
@@ -282,12 +283,23 @@ router.get("/binance/symbols", async (req, res) => {
 router.get("/binance/klines", async (req, res) => {
   try {
     const reqSym = resolveBinanceSymbol(String(req.query.symbol ?? "BTCUSDT"));
-    const [m5Res, m15Res, m1Res] = await Promise.all([
+    const [m5Res, m15Res, m1Res, botRows] = await Promise.all([
       fetchBinanceKlinesWithMeta(reqSym, "5m", 100),
       fetchBinanceKlinesWithMeta(reqSym, "15m", 80),
       fetchBinanceKlinesWithMeta(reqSym, "1m", 120),
+      db.select().from(botStateTable).limit(1),
     ]);
-    const live = analyzeLiveSmcTelemetry(m5Res.resolvedSymbol, m5Res.bars, m15Res.bars, 1.2, 5, 1.35, m1Res.bars);
+    const botRow = botRows[0] as any;
+    const live = analyzeLiveSmcTelemetry(
+      m5Res.resolvedSymbol,
+      m5Res.bars,
+      m15Res.bars,
+      Number(botRow?.maxSlPct ?? 1.2),
+      Number(botRow?.leverage ?? 5),
+      1.35,
+      m1Res.bars,
+      Boolean(botRow?.m1LtfEnabled ?? true)
+    );
     return res.json({ ...live, resolvedSymbol: m5Res.resolvedSymbol, marketType: m5Res.marketType });
   } catch (err) {
     req.log.error({ err }, "Failed to fetch live Binance SMC analysis");

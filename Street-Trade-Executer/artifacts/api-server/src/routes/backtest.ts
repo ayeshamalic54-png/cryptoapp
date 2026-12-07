@@ -89,6 +89,7 @@ router.post("/backtest", async (req, res) => {
     const minRrr = Math.min(3.5, Math.max(1.2, Number(body.minRrr ?? 1.35) || 1.35));
     const sessionFilterEnabled = body.sessionFilterEnabled !== undefined ? Boolean(body.sessionFilterEnabled) : false;
     const breakevenEnabled = body.breakevenEnabled !== undefined ? Boolean(body.breakevenEnabled) : true;
+    const m1LtfEnabled = body.m1LtfEnabled !== undefined ? Boolean(body.m1LtfEnabled) : true;
 
     const endMs = Date.now();
     const startMs = endMs - days * 86_400_000;
@@ -123,6 +124,7 @@ router.post("/backtest", async (req, res) => {
       minRrr,
       sessionFilterEnabled,
       breakevenEnabled,
+      m1LtfEnabled,
     });
 
     return res.json(results);

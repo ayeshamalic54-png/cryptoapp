@@ -61,6 +61,7 @@ function serializeConfig(state: any) {
     session2StartHour: Number(state?.session2StartHour ?? 18.0),
     session2EndHour: Number(state?.session2EndHour ?? 22.0),
     isBotRunning: Boolean(state?.isBotRunning ?? true),
+    m1LtfEnabled: Boolean(state?.m1LtfEnabled ?? true),
     favoritePairs: parseFavoritePairs(state?.favoritePairs),
   };
 }
@@ -110,6 +111,7 @@ router.post("/config", async (req, res) => {
     const sg2Enabled = d.session2Enabled ?? Boolean(currRow?.session2Enabled ?? true);
     const sg2Start = parseSessionHour(d.session2StartHour, Number(currRow?.session2StartHour ?? 18.0));
     const sg2End = parseSessionHour(d.session2EndHour, Number(currRow?.session2EndHour ?? 22.0));
+    const m1LtfEnabled = (d as any).m1LtfEnabled !== undefined ? Boolean((d as any).m1LtfEnabled) : Boolean((currRow as any)?.m1LtfEnabled ?? true);
 
     await db.execute(
       sql`INSERT INTO bot_state (
@@ -120,7 +122,7 @@ router.post("/config", async (req, res) => {
             account_mode, leverage, risk_percent, max_margin_pct, max_sl_pct,
             halt_drawdown_limit, max_drawdown_limit, guardian_shield_pct,
             session_guard_enabled, session_start_hour, session_end_hour,
-            session2_enabled, session2_start_hour, session2_end_hour, updated_at
+            session2_enabled, session2_start_hour, session2_end_hour, m1_ltf_enabled, updated_at
           )
           SELECT 1, ${activeSym}, ${maxSlPct.toString()}, ${(d.tpPips ?? 2.4).toString()}, '0.00', TRUE, ${autoExec},
                  TRUE, FALSE, FALSE, FALSE, ${riskLimits}, ${defLots.toString()}, ${maxDailyTrades},
@@ -128,7 +130,7 @@ router.post("/config", async (req, res) => {
                  ${accMode}, ${leverage}, ${riskPercent.toString()}, ${maxMarginPct.toString()}, ${maxSlPct.toString()},
                  ${haltDD.toString()}, ${maxDD.toString()}, ${shieldPct.toString()},
                  ${sgEnabled}, ${sgStart.toString()}, ${sgEnd.toString()},
-                 ${sg2Enabled}, ${sg2Start.toString()}, ${sg2End.toString()}, NOW()
+                 ${sg2Enabled}, ${sg2Start.toString()}, ${sg2End.toString()}, ${m1LtfEnabled}, NOW()
           WHERE NOT EXISTS (SELECT 1 FROM bot_state)`
     );
 
@@ -165,6 +167,7 @@ router.post("/config", async (req, res) => {
               session2_enabled = ${sg2Enabled},
               session2_start_hour = ${sg2Start.toString()},
               session2_end_hour = ${sg2End.toString()},
+              m1_ltf_enabled = ${m1LtfEnabled},
               updated_at = NOW()
           WHERE id = (SELECT MIN(id) FROM bot_state)`
     );
@@ -197,7 +200,7 @@ router.post("/config", async (req, res) => {
 
     const updated = (await db.select().from(botStateTable).limit(1))[0];
     void syncLeverageAcrossCoins(leverage, activeSym);
-    await evaluateAndPersistSymbolSmc(activeSym, maxSlPct, leverage);
+    await evaluateAndPersistSymbolSmc(activeSym, maxSlPct, leverage, undefined, activeSym, Boolean((updated as any)?.m1LtfEnabled ?? true));
     return res.json(serializeConfig(updated));
   } catch (err) {
     req.log.error({ err }, "Failed to update config");
@@ -239,10 +242,11 @@ router.post("/favorites/toggle", async (req, res) => {
     const maxSlPct = Number(row?.maxSlPct ?? 1.2);
     const leverage = Number(row?.leverage ?? 5);
     const activeSym = await resolveLiveBinanceSymbol(String(row?.activePair ?? "BTCUSDT"));
+    const m1LtfEnabled = Boolean((row as any)?.m1LtfEnabled ?? true);
 
     let evalOut: any = null;
     if (shouldAdd) {
-      const persisted = await evaluateAndPersistSymbolSmc(sym, maxSlPct, leverage);
+      const persisted = await evaluateAndPersistSymbolSmc(sym, maxSlPct, leverage, undefined, activeSym, m1LtfEnabled);
       evalOut = persisted?.evalRes ?? null;
     } else if (!TOP_10_CRYPTO_COINS.includes(sym) && sym !== activeSym) {
       await db.execute(sql`DELETE FROM scanned_assets WHERE UPPER(symbol_pair) = ${sym.toUpperCase()}`);
@@ -361,15 +365,20 @@ router.post("/discord/test", async (req, res) => {
     const klines = await fetchBinanceKlines(sym, "5m", 5);
     const liveClose = klines.length > 0 ? Number(klines[klines.length - 1].close) : 0;
     const entryPrice = liveClose > 0 ? liveClose : sym.startsWith("BTC") ? 91500 : sym.startsWith("ETH") ? 3120 : 185.5;
-    const slPrice = entryPrice * 0.992;
-    const tpPrice = entryPrice * 1.024;
-    const rrr = 3.0;
+    const slPrice = entryPrice * 0.994;
+    const tp1Price = entryPrice * 1.012;
+    const tp2Price = entryPrice * 1.021;
+    const tpPrice = tp2Price;
+    const tp1Rrr = 2.0;
+    const tp2Rrr = 3.5;
+    const rrr = tp2Rrr;
     const riskUsdt = (equity * riskPct) / 100;
     const stopDist = Math.abs(entryPrice - slPrice);
     const qty = stopDist > 0 ? riskUsdt / stopDist : 0;
     const notional = qty * entryPrice;
     const marginUsed = notional / leverage;
     const marginPct = Math.min(maxMarginPct, equity > 0 ? (marginUsed / equity) * 100 : 0);
+    const execMode = Boolean((state as any)?.m1LtfEnabled ?? true) ? "M1_LTF" : "M5_STRICT";
 
     const result = await sendDiscordCryptoSignalAlert({
       action: "BUY",
@@ -377,6 +386,10 @@ router.post("/discord/test", async (req, res) => {
       entryPrice,
       slPrice,
       tpPrice,
+      tp1Price,
+      tp1Rrr,
+      tp2Price,
+      tp2Rrr,
       rrr,
       qty,
       leverage,
@@ -384,6 +397,10 @@ router.post("/discord/test", async (req, res) => {
       riskUsdt,
       marginPct,
       maxMarginPct,
+      executionMode: execMode,
+      qualityScore: 91.5,
+      poiKind: "OB+FVG",
+      retraceRatio: 0.62,
       isSignalOnly: true,
       isTestPreview: true,
     });
@@ -426,6 +443,25 @@ router.post("/toggle-auto-execute", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Error toggling auto_execute");
     return res.status(500).json({ error: "Database error updating autoExecute" });
+  }
+});
+
+router.post("/toggle-m1-ltf", async (req, res) => {
+  try {
+    const raw = req.body?.m1LtfEnabled ?? req.body?.enabled;
+    const curr = (await db.select().from(botStateTable).limit(1))[0] as any;
+    const enabled = typeof raw === "boolean" ? raw : !Boolean(curr?.m1LtfEnabled ?? true);
+    await db.execute(
+      sql`UPDATE bot_state SET m1_ltf_enabled = ${enabled}, updated_at = NOW() WHERE id = (SELECT MIN(id) FROM bot_state)`
+    );
+    const activeSym = await resolveLiveBinanceSymbol(String(curr?.activePair ?? "BTCUSDT"));
+    const maxSlPct = Number(curr?.maxSlPct ?? 1.2);
+    const leverage = Number(curr?.leverage ?? 5);
+    void evaluateAndPersistSymbolSmc(activeSym, maxSlPct, leverage, undefined, activeSym, enabled);
+    return res.json({ status: "ok", m1LtfEnabled: enabled, enabled });
+  } catch (err) {
+    req.log.error({ err }, "Error toggling m1_ltf_enabled");
+    return res.status(500).json({ error: "Database error updating m1LtfEnabled" });
   }
 });
 

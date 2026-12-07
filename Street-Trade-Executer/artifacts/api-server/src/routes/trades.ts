@@ -37,6 +37,7 @@ router.get("/trades", async (req, res) => {
         closePrice: t.closePrice != null ? Number(t.closePrice) : null,
         sl: t.sl != null ? Number(t.sl) : null,
         tp: t.tp != null ? Number(t.tp) : null,
+        tp1: (t as any).tp1 != null ? Number((t as any).tp1) : (t.tp != null ? Number(t.tp) : null),
         profit: t.profit != null ? Number(t.profit) : null,
         entryTime: t.entryTime.toISOString(),
         closeTime: t.closeTime?.toISOString() ?? null,

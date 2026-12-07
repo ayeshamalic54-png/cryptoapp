@@ -331,6 +331,9 @@ export default function Dashboard() {
           <Badge variant="outline" className="font-mono text-[10px] bg-emerald-500/10 text-emerald-300 border-emerald-500/30">
             CAP: ≤ {accountMode === "PERSONAL" ? Math.min(100, maxMarginPct) : Math.min(80, maxMarginPct)}% MARGIN
           </Badge>
+          <Badge variant="outline" className={cn("font-mono text-[10px]", (dashboard as any)?.m1LtfEnabled !== false ? "bg-violet-500/15 text-violet-300 border-violet-500/40" : "bg-cyan-500/15 text-cyan-300 border-cyan-500/40")}>
+            {(dashboard as any)?.m1LtfEnabled !== false ? "⚡ 6-COND M1 LTF + M5" : "🟢 7-COND M5 STRICT"}
+          </Badge>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -558,7 +561,7 @@ export default function Dashboard() {
                         <TableHead className="font-mono text-[10px] text-right">QTY</TableHead>
                         <TableHead className="font-mono text-[10px] text-right">ENTRY</TableHead>
                         <TableHead className="font-mono text-[10px] text-right">MARK</TableHead>
-                        <TableHead className="font-mono text-[10px] text-right">SL / TP</TableHead>
+                        <TableHead className="font-mono text-[10px] text-right">SL / TP1 / TP2</TableHead>
                         <TableHead className="font-mono text-[10px] text-right">PNL (USDT)</TableHead>
                         <TableHead className="font-mono text-[10px] text-center">CLOSE</TableHead>
                       </TableRow>
@@ -575,10 +578,12 @@ export default function Dashboard() {
                           <TableCell className="font-mono text-xs text-right">{Number(pos.lots)}</TableCell>
                           <TableCell className="font-mono text-xs text-right">{formatCryptoPrice(pos.entry)}</TableCell>
                           <TableCell className="font-mono text-xs text-right">{formatCryptoPrice(pos.current)}</TableCell>
-                          <TableCell className="font-mono text-[10px] text-right">
+                          <TableCell className="font-mono text-[10px] text-right whitespace-nowrap">
                             <span className="text-rose-400">{pos.sl > 0 ? formatCryptoPrice(pos.sl) : "-"}</span>
                             {" / "}
-                            <span className="text-emerald-400">{pos.tp > 0 ? formatCryptoPrice(pos.tp) : "-"}</span>
+                            <span className="text-emerald-300">{pos.tp1 > 0 && pos.tp1 !== pos.tp ? formatCryptoPrice(pos.tp1) : "-"}</span>
+                            {" / "}
+                            <span className="text-cyan-300">{pos.tp > 0 ? formatCryptoPrice(pos.tp) : "-"}</span>
                           </TableCell>
                           <TableCell className={cn("font-mono text-xs text-right font-bold", pos.profit >= 0 ? "text-emerald-400" : "text-rose-400")}>
                             {formatUsdt(pos.profit, true)}
@@ -681,7 +686,7 @@ export default function Dashboard() {
                 Top 10 &amp; Favorite Coins Pure SMC Live Scanner
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Click any coin row to load its M5 candles, FVG, iFVG, OB, Breaker, SL, TP &amp; S1–S9 Pipeline
+                Click any coin row to load its M5/M1 candles, Fib OTE, FVG, iFVG, OB, Breaker, SL, Dual TP1/TP2 &amp; 6/7-Cond SMC Pipeline
               </p>
             </div>
             <Badge variant="outline" className="bg-blue-500/10 text-blue-400 border-blue-500/20 font-mono text-[10px]">

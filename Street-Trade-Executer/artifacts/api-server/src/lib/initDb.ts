@@ -56,6 +56,7 @@ export async function initDb(): Promise<void> {
     `ALTER TABLE bot_state ADD COLUMN IF NOT EXISTS obi_enabled BOOLEAN DEFAULT FALSE`,
     `ALTER TABLE bot_state ADD COLUMN IF NOT EXISTS volatility_filter_enabled BOOLEAN DEFAULT FALSE`,
     `ALTER TABLE bot_state ADD COLUMN IF NOT EXISTS favorite_pairs TEXT DEFAULT '[]'`,
+    `ALTER TABLE bot_state ADD COLUMN IF NOT EXISTS m1_ltf_enabled BOOLEAN DEFAULT TRUE`,
     `CREATE TABLE IF NOT EXISTS signals (
       id SERIAL PRIMARY KEY,
       timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -69,6 +70,15 @@ export async function initDb(): Promise<void> {
       obi NUMERIC(10, 4) NOT NULL,
       action VARCHAR(20) NOT NULL
     )`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS sl NUMERIC(20, 8)`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS tp1 NUMERIC(20, 8)`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS tp2 NUMERIC(20, 8)`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS execution_mode VARCHAR(20) DEFAULT 'M5_STRICT'`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS quality_score NUMERIC(6, 2) DEFAULT 0`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS signal_status VARCHAR(30) DEFAULT 'EXECUTED'`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS signal_lots NUMERIC(18, 6) DEFAULT 0`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS poi_kind VARCHAR(20) DEFAULT 'FVG'`,
+    `ALTER TABLE signals ADD COLUMN IF NOT EXISTS retrace_ratio NUMERIC(8, 4) DEFAULT 0`,
     `CREATE TABLE IF NOT EXISTS trades (
       ticket BIGINT PRIMARY KEY,
       symbol VARCHAR(50) NOT NULL,
@@ -78,6 +88,7 @@ export async function initDb(): Promise<void> {
       close_price NUMERIC(20, 8),
       sl NUMERIC(20, 8),
       tp NUMERIC(20, 8),
+      tp1 NUMERIC(20, 8),
       profit NUMERIC(15, 2),
       entry_time TIMESTAMP NOT NULL,
       close_time TIMESTAMP,
@@ -88,6 +99,7 @@ export async function initDb(): Promise<void> {
     )`,
     `ALTER TABLE trades ADD COLUMN IF NOT EXISTS sl NUMERIC(20, 8)`,
     `ALTER TABLE trades ADD COLUMN IF NOT EXISTS tp NUMERIC(20, 8)`,
+    `ALTER TABLE trades ADD COLUMN IF NOT EXISTS tp1 NUMERIC(20, 8)`,
     `ALTER TABLE trades ADD COLUMN IF NOT EXISTS mt5_login BIGINT DEFAULT 0`,
     `CREATE TABLE IF NOT EXISTS fvg_zones (
       id SERIAL PRIMARY KEY,

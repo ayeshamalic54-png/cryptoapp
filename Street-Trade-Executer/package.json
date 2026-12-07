@@ -4,6 +4,7 @@
   "license": "MIT",
   "scripts": {
     "build": "pnpm --filter @workspace/trading-dashboard run build && pnpm --filter @workspace/api-server run build",
+    "start": "cd artifacts/api-server && node --enable-source-maps ./dist/index.mjs",
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
   },
