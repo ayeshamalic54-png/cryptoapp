@@ -516,7 +516,7 @@ interface ZoneBox {
   idx: number;
 }
 
-function detectOrderBlocksAndBreakers(bars: OhlcBar[], scale: CryptoScale, minIdx = 2) {
+export function detectOrderBlocksAndBreakers(bars: OhlcBar[], scale: CryptoScale, minIdx = 2) {
   const n = bars.length;
   const lastPrice = bars[n - 1]!.close;
   const rawBull: ZoneBox[] = [];
@@ -544,26 +544,50 @@ function detectOrderBlocksAndBreakers(bars: OhlcBar[], scale: CryptoScale, minId
 
   for (const b of rawBull) {
     let mit = false;
+    let invIdx = -1;
     for (let j = b.idx + 1; j < n; j++) {
       if (bars[j]!.close < b.low) {
         mit = true;
+        invIdx = j;
         break;
       }
     }
-    if (!mit) bullOb.push(b);
-    else if (lastPrice <= b.high && Math.abs(lastPrice - b.high) <= scale.maxZoneDist) bearBreaker.push(b);
+    if (!mit) {
+      bullOb.push(b);
+    } else if (invIdx >= 0 && lastPrice <= b.high && Math.abs(lastPrice - b.high) <= scale.maxZoneDist) {
+      let invalidated = false;
+      for (let k = invIdx + 1; k < n; k++) {
+        if (bars[k]!.close > b.high) {
+          invalidated = true;
+          break;
+        }
+      }
+      if (!invalidated) bearBreaker.push(b);
+    }
   }
 
   for (const b of rawBear) {
     let mit = false;
+    let invIdx = -1;
     for (let j = b.idx + 1; j < n; j++) {
       if (bars[j]!.close > b.high) {
         mit = true;
+        invIdx = j;
         break;
       }
     }
-    if (!mit) bearOb.push(b);
-    else if (lastPrice >= b.low && Math.abs(lastPrice - b.low) <= scale.maxZoneDist) bullBreaker.push(b);
+    if (!mit) {
+      bearOb.push(b);
+    } else if (invIdx >= 0 && lastPrice >= b.low && Math.abs(lastPrice - b.low) <= scale.maxZoneDist) {
+      let invalidated = false;
+      for (let k = invIdx + 1; k < n; k++) {
+        if (bars[k]!.close < b.low) {
+          invalidated = true;
+          break;
+        }
+      }
+      if (!invalidated) bullBreaker.push(b);
+    }
   }
 
   return {
@@ -1824,7 +1848,7 @@ export function analyzeLiveSmcTelemetry(
   const livePrice =
     m1LtfEnabled && m1Bars && m1Bars.length > 0 ? m1Bars[m1Bars.length - 1]!.close : m5Bars[m5Bars.length - 1]!.close;
   const scale = computeCryptoScale(livePrice);
-  const allZones = detectSmcZones(m5Bars, scale, 0);
+  const allZones = detectSmcZones(closedBars, scale, 0);
 
   const ev = evaluateClosedSmcSetup(closedBars, m15Bars, livePrice, maxSlPct, leverage, minTargetRrr, scale, h1ClosedBars);
   const { m15Bias, isBull, isBear, hasSweep, sw } = ev;

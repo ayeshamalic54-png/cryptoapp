@@ -817,8 +817,30 @@ export function SmcChartOverlay({
 
   const renderedSmcZones = useMemo(() => {
     const list: any[] = [];
-    const findOrigin = (zLow: number, zHigh: number, type: string) => {
+    const findOrigin = (zLow: number, zHigh: number, type: string, zBull?: boolean) => {
       const u = type.toUpperCase();
+      const tol = Math.max(scaleRef * 0.00025, (zHigh - zLow) * 0.15);
+      if (u.includes("FVG")) {
+        const wantBullGap = u.includes("IFVG") ? !zBull : Boolean(zBull);
+        for (let k = candles.length - 1; k >= 2; k--) {
+          if (wantBullGap) {
+            if (Math.abs(candles[k - 2]!.high - zLow) <= tol && Math.abs(candles[k]!.low - zHigh) <= tol && candles[k]!.low > candles[k - 2]!.high) {
+              return k - 1;
+            }
+          } else {
+            if (Math.abs(candles[k]!.high - zLow) <= tol && Math.abs(candles[k - 2]!.low - zHigh) <= tol && candles[k - 2]!.low > candles[k]!.high) {
+              return k - 1;
+            }
+          }
+        }
+      }
+      if (u.includes("OB") || u.includes("BREAKER")) {
+        for (let k = candles.length - 2; k >= 1; k--) {
+          if (Math.abs(candles[k]!.low - zLow) <= tol && Math.abs(candles[k]!.high - zHigh) <= tol) {
+            return k;
+          }
+        }
+      }
       if (u.includes("OB")) {
         for (let k = Math.max(0, candleMilestones.sweep - 3); k <= candleMilestones.sweep; k++) {
           if (candles[k] && candles[k]!.high >= zLow && candles[k]!.low <= zHigh) return k;
@@ -845,7 +867,7 @@ export function SmcChartOverlay({
     };
 
     if (fvgBounds && fvgBounds.high > fvgBounds.low) {
-      const originIdx = findOrigin(fvgBounds.low, fvgBounds.high, "FVG");
+      const originIdx = findOrigin(fvgBounds.low, fvgBounds.high, "FVG", isBullishSetup);
       const originX = chartLeft + (originIdx + 0.5) * candleSpacing;
       const rect = computeExactRect(fvgBounds.low, fvgBounds.high);
       const title = isMobile ? (s5Pass ? "S5 FVG" : "FVG") : s5Pass ? "S5 RETEST FVG" : s4Pass ? "S4 FVG" : "FVG";
@@ -889,7 +911,7 @@ export function SmcChartOverlay({
         return;
       }
 
-      const originIdx = findOrigin(z.low, z.high, z.type);
+      const originIdx = findOrigin(z.low, z.high, z.type, z.isBullish);
       const originX = chartLeft + (originIdx + 0.5) * candleSpacing;
       const rect = computeExactRect(z.low, z.high);
 
