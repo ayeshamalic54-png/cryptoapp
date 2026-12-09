@@ -249,10 +249,11 @@ router.get("/smc_telemetry", async (req, res) => {
       }
 
       // On-demand live Binance SMC computation (Public Mainnet Futures + Vision CDN fallback)
-      const [m5Res, m15Res, m1Res] = await Promise.all([
+      const [m5Res, m15Res, m1Res, h1Res] = await Promise.all([
         fetchBinanceKlinesWithMeta(resolvedSym, "5m", 100),
         fetchBinanceKlinesWithMeta(resolvedSym, "15m", 80),
         fetchBinanceKlinesWithMeta(resolvedSym, "1m", 120),
+        fetchBinanceKlinesWithMeta(resolvedSym, "1h", 220),
       ]);
       if (m5Res.bars.length === 0 && dbMatch && dbHasCandles) {
         const dbZones = await db
@@ -288,7 +289,8 @@ router.get("/smc_telemetry", async (req, res) => {
         Number(botRow?.leverage ?? 5),
         1.35,
         m1Res.bars,
-        m1Enabled
+        m1Enabled,
+        h1Res.bars
       );
       return res.json({
         telemetry: live.telemetry,

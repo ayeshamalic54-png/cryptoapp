@@ -45,6 +45,7 @@ const tpSyncedTickets = new Set<number>();
 const peakFloatingMap = new Map<number, number>();
 const closeConfirmCount = new Map<string, number>();
 const tradeCooldown = new Map<string, number>();
+const slCooldown = new Map<string, number>();
 const signalCooldown = new Map<string, number>();
 const usedSweepKeys = new Map<string, number>();
 
@@ -257,11 +258,11 @@ export async function syncLeverageAcrossCoins(targetLev: number, extraSymbol?: s
 const STABLECOIN_ASSETS = new Set(["USDT", "USDC", "FDUSD", "BUSD", "TUSD", "USDP"]);
 
 /**
- * Computes Futures walletBalance, equity, and available balance 1-to-1 with Binance Futures UI.
- * Uses top-level Binance `/fapi/v2/account` totals (`totalWalletBalance`, `totalMarginBalance`,
- * `availableBalance`) so Multi-Asset margin collateral (e.g. BTC + USDT + USDC on Testnet) and
- * live unrealized P&L match the Binance account screen cent-for-cent, falling back to stablecoin
- * sum only when top-level totals are unavailable.
+ * Computes Futures walletBalance, equity, and available balance strictly from USD-pegged
+ * stablecoins (USDT + USDC + FDUSD + BUSD + TUSD + USDP) plus live unrealized P&L.
+ * Excludes volatile non-stablecoin Multi-Asset collateral (e.g. BTC/ETH/BNB on Testnet) so
+ * reported Equity never drifts up or drops when zero trades are open.
+ * Falls back to top-level Binance margin totals only if zero stablecoin balances exist.
  */
 export function extractAccountSnapshotBalances(accData: any): { walletBalance: number; equity: number; avail: number } {
   const assets = Array.isArray(accData?.assets) ? accData.assets : [];
@@ -276,26 +277,27 @@ export function extractAccountSnapshotBalances(accData: any): { walletBalance: n
   const topAvail = Number(accData?.availableBalance ?? 0);
   const usdtAsset = stableAssets.find((a: any) => String(a?.asset || "").toUpperCase() === "USDT");
   const usdtAvail = Number(usdtAsset?.availableBalance ?? 0);
+  const stableAvailSum = stableAssets.reduce((sum: number, a: any) => sum + Number(a?.availableBalance ?? 0), 0);
 
-  if (rawMarginBal > 0 || rawWallet > 0) {
-    const walletBal = rawWallet > 0 ? rawWallet : Math.max(0, rawMarginBal - unreal);
-    const marginBal = rawMarginBal > 0 ? rawMarginBal : walletBal + unreal;
-    const rawAvail = topAvail > 0 ? topAvail : usdtAvail > 0 ? usdtAvail : marginBal;
-    const avail = Math.min(rawAvail, Math.max(0, marginBal));
+  if (stableAssets.length > 0 && stableWalletSum > 0) {
+    const eq = stableWalletSum + unreal;
+    const candAvail = usdtAvail > 0 ? usdtAvail : stableAvailSum > 0 ? stableAvailSum : topAvail > 0 ? topAvail : eq;
+    const avail = Math.min(candAvail, Math.max(0, eq));
     return {
-      walletBalance: Number(walletBal.toFixed(2)),
-      equity: Number(marginBal.toFixed(2)),
+      walletBalance: Number(stableWalletSum.toFixed(2)),
+      equity: Number(eq.toFixed(2)),
       avail: Number(avail.toFixed(2)),
     };
   }
 
-  const fallbackWallet = stableWalletSum > 0 ? stableWalletSum : 0;
-  const fallbackEq = fallbackWallet + unreal;
-  const fallbackAvail = topAvail > 0 ? topAvail : usdtAvail > 0 ? usdtAvail : fallbackEq;
+  const walletBal = rawWallet > 0 ? rawWallet : Math.max(0, rawMarginBal - unreal);
+  const marginBal = rawMarginBal > 0 ? rawMarginBal : walletBal + unreal;
+  const rawAvail = topAvail > 0 ? topAvail : usdtAvail > 0 ? usdtAvail : marginBal;
+  const avail = Math.min(rawAvail, Math.max(0, marginBal));
   return {
-    walletBalance: Number(fallbackWallet.toFixed(2)),
-    equity: Number(fallbackEq.toFixed(2)),
-    avail: Number(Math.max(0, fallbackAvail).toFixed(2)),
+    walletBalance: Number(walletBal.toFixed(2)),
+    equity: Number(marginBal.toFixed(2)),
+    avail: Number(avail.toFixed(2)),
   };
 }
 
@@ -920,6 +922,7 @@ async function reconcileClosedSymbol(symbol: string, fallbackClose = 0, fallback
     peakFloatingMap.delete(ticket);
     beLockedTickets.delete(ticket);
     tpSyncedTickets.delete(ticket);
+    if (netPnl < 0) slCooldown.set(symbol.toUpperCase(), Date.now());
     await db.execute(
       sql`UPDATE trades SET close_price=${closeP.toString()}, profit=${netPnl.toString()}, close_time=NOW(), status='CLOSED' WHERE ticket=${ticket}`
     );
@@ -978,7 +981,7 @@ async function reconcileRecentClosedDiscrepancies(preloadedSnap?: {
       const recordedMaxDd = Number(dmRow?.max_drawdown_percent ?? 0);
       const dmTradesToday = Number(dmRow?.trades_today ?? 0);
 
-      if (dmRow && dmTradesToday === 0 && snap.positions.length === 0 && Math.abs(startEq - snap.equity) > 50) {
+      if (dmRow && dmTradesToday === 0 && snap.positions.length === 0 && Math.abs(startEq - snap.equity) > 0.05) {
         await db.execute(
           sql`UPDATE daily_metrics
               SET start_equity=${snap.equity.toString()},
@@ -987,7 +990,7 @@ async function reconcileRecentClosedDiscrepancies(preloadedSnap?: {
                   updated_at=NOW()
               WHERE trading_date=${todayStr} AND COALESCE(mt5_login,0)=0`
         );
-        logger.info({ todayStr, prevStartEq: startEq, syncedEquity: snap.equity }, "Aligned today daily_metrics baseline to Binance Futures margin balance (0 trades)");
+        logger.info({ todayStr, prevStartEq: startEq, stableEquity: snap.equity }, "Aligned today daily_metrics baseline to stablecoin equity (0 trades)");
       } else if (startEq > 0 && recordedMaxDd > 20 && snap.equity / startEq > 0.85) {
         const { dailyDdPct } = computeDrawdownMetrics(snap.equity, initBal, startEq);
         await db.execute(
@@ -1012,14 +1015,14 @@ async function reconcileRecentClosedDiscrepancies(preloadedSnap?: {
           runningEq += Number(cr.profit ?? 0);
           if (runningEq > realizedPeak) realizedPeak = runningEq;
         }
-        if (recordedPeak - realizedPeak > 50) {
+        if (recordedPeak - realizedPeak > 1.0) {
           const nextPeak = Number(realizedPeak.toFixed(2));
           cleanedPeak = nextPeak;
           peakEquityTracker = nextPeak;
           await db.execute(
             sql`UPDATE bot_state SET max_equity_peak=${nextPeak.toString()}, updated_at=NOW() WHERE id=${Number(botRow.id)}`
           );
-          logger.info({ prevPeak: recordedPeak, cleanPeak: nextPeak }, "Reconciled max_equity_peak to realized ledger history");
+          logger.info({ prevPeak: recordedPeak, cleanPeak: nextPeak }, "Cleared non-stablecoin collateral inflation from max_equity_peak");
         }
       }
     }
@@ -1241,15 +1244,14 @@ async function runFastCycle() {
         );
       }
 
-      // Guardian Shield + 2-Stage Partial Profit Breakeven Guard (+0.85R / 50% TP1 Fill -> Fee-Neutral +0.05% BE)
-      // Matches backtest mechanics: no premature 0.35R / 60m clipping while winners develop.
+      // Guardian Shield + Dynamic 1.40R Fee-Safe Breakeven Guard (+1.40R / 50% TP1 Fill -> +0.12% Fee-Safe BE)
+      // Aligns live execution 1-to-1 with 60d backtest & Forex 867a83d parity.
       const accMode = String(botRow.account_mode || "PROP_FIRM").toUpperCase();
       const shieldPct = Number(botRow.guardian_shield_pct ?? 1.8);
       const riskEnabled = Boolean(botRow.risk_limits_enabled ?? true);
       const riskPct = Number(botRow.risk_percent ?? 1.0);
       const effRiskPct = accMode === "PROP_FIRM" ? Math.min(riskPct, 1.75) : riskPct;
       const riskBudgetUsd = equity > 0 ? equity * (effRiskPct / 100) : 100;
-      const tp1TriggerUsd = accMode === "PROP_FIRM" ? Math.max(15.0, Number((riskBudgetUsd * 0.85).toFixed(2))) : Math.max(1.0, Number((riskBudgetUsd * 0.85).toFixed(2)));
 
       for (const p of positions) {
         const upnl = Number(p.unrealizedPnl || 0);
@@ -1294,6 +1296,12 @@ async function runFastCycle() {
         }
 
         const initSlDist = slP > 0 ? Math.abs(entryP - slP) : entryP * 0.0055;
+        const actualRiskUsd = origLots > 0 && initSlDist > 0 ? origLots * initSlDist : riskBudgetUsd;
+        const effRiskUsd = Math.min(riskBudgetUsd, actualRiskUsd);
+        const tp1TriggerUsd =
+          accMode === "PROP_FIRM"
+            ? Math.max(15.0, Number((effRiskUsd * 1.4).toFixed(2)))
+            : Math.max(1.0, Number((effRiskUsd * 1.4).toFixed(2)));
         const tp1Target =
           tp1Stored > 0 && (isLong ? tp1Stored > entryP : tp1Stored < entryP)
             ? tp1Stored
@@ -1306,7 +1314,7 @@ async function runFastCycle() {
 
         if (partialFilled || tp1PriceHit || profitBeHit) {
           const filter = await getSymbolFilters(p.symbol);
-          const beSl = quantizeTick(isLong ? entryP * 1.0005 : entryP * 0.9995, filter.tickSize);
+          const beSl = quantizeTick(isLong ? entryP * 1.0012 : entryP * 0.9988, filter.tickSize);
           // Safety check: only move SL if markPrice is safely on winning side of beSl so STOP_MARKET doesn't reject -2021
           const safeGap = isLong ? p.markPrice > beSl * 1.0004 : p.markPrice < beSl * 0.9996;
           if (!safeGap) continue;
@@ -1383,8 +1391,10 @@ async function runFastCycle() {
 
     const haltDd = Number(botRow.halt_drawdown_limit ?? 3.5);
     const accMode = String(botRow.account_mode || "PROP_FIRM").toUpperCase();
+    const autoExecFlag = Boolean(botRow.auto_execute ?? true);
     const riskEnabled = Boolean(botRow.risk_limits_enabled ?? true);
-    const isHalted = riskEnabled && (dailyDdPct >= haltDd || (accMode === "PROP_FIRM" && overallDdPct >= 7.2));
+    // Signals-Only mode is never halted or blocked on drawdown even when Risk Limits is ON (Forex 93ba192 parity)
+    const isHalted = autoExecFlag && riskEnabled && (dailyDdPct >= haltDd || (accMode === "PROP_FIRM" && overallDdPct >= 7.2));
     const isRunning = Boolean(botRow.is_bot_running ?? true);
     const rateCooldown = getHostCooldownState(getBaseUrl());
     const binanceRateLimited = binanceStatusCode === 418 || binanceStatusCode === 429 || rateCooldown.coolingDown;
@@ -1450,13 +1460,14 @@ export async function evaluateAndPersistSymbolSmc(
   m1LtfEnabled = false
 ): Promise<{ sym: string; evalRes: ReturnType<typeof analyzeLiveSmcTelemetry> } | null> {
   const sym = await resolveLiveBinanceSymbol(rawSym);
-  const [m5, m15] = await Promise.all([
+  const [m5, m15, h1] = await Promise.all([
     fetchBinanceKlines(sym, "5m", 120),
     fetchBinanceKlines(sym, "15m", 90),
+    fetchBinanceKlines(sym, "1h", 220),
   ]);
   if (m5.length < 25 || m15.length < 15) return null;
 
-  let evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35, undefined, m1LtfEnabled);
+  let evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35, undefined, m1LtfEnabled, h1);
   const preBias = String(evalRes.telemetry.m15_bias || "");
   const hasM15Bias = preBias.includes("BULLISH") || preBias.includes("BEARISH");
   const hasM5Sweep = String(evalRes.telemetry.sweep_status || "").includes("PASS");
@@ -1464,7 +1475,7 @@ export async function evaluateAndPersistSymbolSmc(
   if (m1LtfEnabled && (isPinnedActive || (hasM15Bias && hasM5Sweep))) {
     const m1 = await fetchBinanceKlines(sym, "1m", 120);
     if (m1.length >= 25) {
-      evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35, m1, m1LtfEnabled);
+      evalRes = analyzeLiveSmcTelemetry(sym, m5, m15, maxSlPct, leverage, 1.35, m1, m1LtfEnabled, h1);
     }
   }
   const t = evalRes.telemetry as any;
@@ -1795,6 +1806,8 @@ async function runSmcScanCycle() {
 
       const lastCd = tradeCooldown.get(sym) || 0;
       if (Date.now() - lastCd < 180_000) continue;
+      const lastSlCd = slCooldown.get(sym.toUpperCase()) || 0;
+      if (Date.now() - lastSlCd < 1_800_000) continue;
 
       const liveEq = snap.equity > 0 ? snap.equity : equity;
       const filter = await getSymbolFilters(sym);

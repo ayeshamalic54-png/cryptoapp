@@ -519,10 +519,26 @@ export function SmcChartOverlay({
         const disp = Math.abs(candles[i]!.close - candles[i]!.open);
         if (disp < minDisp) continue;
         if (candles[i - 1]!.close < candles[i - 1]!.open && candles[i]!.close > candles[i - 2]!.high) {
+          let broken = false;
+          for (let k = i + 1; k < candles.length - 1; k++) {
+            if (candles[k]!.close < candles[i - 1]!.low) {
+              broken = true;
+              break;
+            }
+          }
+          if (broken) continue;
           pushZone("BULLISH_OB", "OB", true, candles[i - 1]!.low, candles[i - 1]!.high, `Bullish OB (${symbol})`);
           break;
         }
         if (candles[i - 1]!.close > candles[i - 1]!.open && candles[i]!.close < candles[i - 2]!.low) {
+          let broken = false;
+          for (let k = i + 1; k < candles.length - 1; k++) {
+            if (candles[k]!.close > candles[i - 1]!.high) {
+              broken = true;
+              break;
+            }
+          }
+          if (broken) continue;
           pushZone("BEARISH_OB", "OB", false, candles[i - 1]!.low, candles[i - 1]!.high, `Bearish OB (${symbol})`);
           break;
         }
@@ -1550,7 +1566,7 @@ export function SmcChartOverlay({
                       : "bg-slate-900 border-slate-600 text-slate-200",
                   },
                   {
-                    title: "4. M5 OB/FVG",
+                    title: "4. M5 FVG",
                     val: s4Pass ? "PASS 🟢" : s3Pass ? "SCAN ⏳" : "WAIT ⚪",
                     cls: s4Pass
                       ? "bg-teal-950/80 border-teal-400 text-teal-200 shadow-[0_0_10px_rgba(20,184,166,0.25)]"
@@ -2208,10 +2224,10 @@ export function SmcChartOverlay({
                     : "Waiting for closed-candle break past minor pivot.",
                 },
                 {
-                  label: "C4: M5 Displacement FVG / OB",
+                  label: "C4: M5 Displacement FVG",
                   pass: s4Pass,
                   badge: s4Pass ? fvgStatus : "PENDING ⚪",
-                  desc: s4Pass ? `Institutional POI (${poiKind}) active in sweep-to-CHoCH impulse leg.` : "Waiting for sweep-to-CHoCH displacement FVG or Order Block.",
+                  desc: s4Pass ? `Institutional POI (${poiKind}) active in sweep-to-CHoCH impulse leg.` : "Waiting for sweep-to-CHoCH displacement FVG.",
                 },
                 {
                   label: "C5: Closed M5 OTE Retest & Reject",

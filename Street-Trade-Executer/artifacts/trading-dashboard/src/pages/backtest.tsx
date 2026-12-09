@@ -204,6 +204,7 @@ export default function Backtest() {
                 <option value="7">7 Days</option>
                 <option value="14">14 Days</option>
                 <option value="30">30 Days</option>
+                <option value="60">60 Days</option>
               </select>
             </div>
           </div>
@@ -216,7 +217,7 @@ export default function Backtest() {
               </label>
               <label className="flex items-center gap-2 text-xs font-mono cursor-pointer">
                 <Switch checked={breakevenEnabled} onCheckedChange={setBreakevenEnabled} />
-                <span>2-Stage Partial Profit (50% @ +0.85R → Fee-Safe BE)</span>
+                <span>2-Stage Partial Profit + 1.40R Fee-Safe BE (+0.12%)</span>
               </label>
             </div>
             <Button onClick={handleRunBacktest} disabled={loading || isReadOnly} className="bg-indigo-600 hover:bg-indigo-500 font-mono text-xs font-bold gap-2">

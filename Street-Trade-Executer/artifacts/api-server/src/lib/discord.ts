@@ -75,13 +75,13 @@ function getCryptoEngineLabels(executionMode?: string): { banner: string; strat:
     return {
       banner: "6-CONDITION M1 LTF ENGINE",
       badge: "M1 LTF ⚡",
-      strat: "M15 Bias + M5 Sweep + M1 CHoCH + M1 POI (OB/FVG) + Fib >=50% OTE + Closed M1 Reject 🟢",
+      strat: "H1 EMA200 + M15 Bias + M5 Sweep + M1 CHoCH + M1 POI (FVG/OB) + Fib >=50% OTE + Closed M1 Reject 🟢",
     };
   }
   return {
     banner: "7-CONDITION M5 SMC ENGINE",
     badge: "M5 STRICT 🟢",
-    strat: "M15 Bias + M5 Sweep + CHoCH + OB/FVG + Fib >=50% OTE + Closed Reject + M15 Target 🟢",
+    strat: "H1 EMA200 + M15 Bias + M5 Sweep + CHoCH + Displacement FVG + Fib >=50% OTE + Closed Reject + M15 Target 🟢",
   };
 }
 
@@ -151,7 +151,7 @@ export async function sendDiscordCryptoSignalAlert(input: CryptoSignalAlertInput
     ? [
         {
           name: "🎯 TP1 (50% Partial Book)",
-          value: `\`$${tp1S} USDT\`\n*(+${tp1Pct.toFixed(2)}% | ${tp1R.toFixed(2)}R · Locks +0.05% BE)*`,
+          value: `\`$${tp1S} USDT\`\n*(+${tp1Pct.toFixed(2)}% | ${tp1R.toFixed(2)}R · Locks +0.12% Fee-Safe BE)*`,
           inline: true,
         },
         {
@@ -225,14 +225,14 @@ export async function sendDiscordCryptoPartialBeAlert(input: {
     {
       title: `🛡️ TP1 PARTIAL BOOKED + BREAKEVEN LOCKED · ${input.symbol} (#${input.ticket})`,
       description:
-        `**Runner Capital 100% Protected (Fee-Neutral +0.05% BE)**\n` +
+        `**Runner Capital 100% Protected (Fee-Safe +0.12% BE @ 1.40R)**\n` +
         `⏱ **Time (PKT):** \`${nowStr}\``,
       color: 0x06b6d4,
       fields: [
         { name: "🪙 Coin / Side", value: `\`${input.symbol}\` (${isLong ? "LONG 🟢" : "SHORT 🔴"})`, inline: true },
         { name: "📥 Original Entry", value: `\`$${formatCryptoPrice(input.entryPrice)} USDT\``, inline: true },
         { name: "🔒 Trigger", value: `\`${input.triggerReason}\``, inline: true },
-        { name: "🛡️ Runner BE SL", value: `\`$${formatCryptoPrice(input.beSl)} USDT\` *(+0.05%)*`, inline: true },
+        { name: "🛡️ Runner BE SL", value: `\`$${formatCryptoPrice(input.beSl)} USDT\` *(+0.12% · 1.40R)*`, inline: true },
         { name: "🎯 TP1 Level", value: `\`$${formatCryptoPrice(input.tp1Price)} USDT\``, inline: true },
         { name: "🚀 Active TP2 Runner", value: `\`$${formatCryptoPrice(input.tp2Price)} USDT\``, inline: true },
         { name: "💰 Peak / Float", value: `\`+$${input.floatingUsdt.toFixed(2)} USDT\``, inline: true },

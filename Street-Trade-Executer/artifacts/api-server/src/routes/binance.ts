@@ -177,7 +177,7 @@ const inFlightKlines = new Map<string, Promise<KlineMetaResult>>();
 
 function getKlineCacheTtlMs(interval: BinanceInterval): number {
   if (interval === "4h") return 240_000;
-  if (interval === "1h") return 120_000;
+  if (interval === "1h") return 600_000;
   if (interval === "15m") return 45_000;
   if (interval === "5m") return 15_000;
   return 10_000;
@@ -290,10 +290,11 @@ router.get("/binance/symbols", async (req, res) => {
 router.get("/binance/klines", async (req, res) => {
   try {
     const reqSym = resolveBinanceSymbol(String(req.query.symbol ?? "BTCUSDT"));
-    const [m5Res, m15Res, m1Res, botRows] = await Promise.all([
+    const [m5Res, m15Res, m1Res, h1Res, botRows] = await Promise.all([
       fetchBinanceKlinesWithMeta(reqSym, "5m", 100),
       fetchBinanceKlinesWithMeta(reqSym, "15m", 80),
       fetchBinanceKlinesWithMeta(reqSym, "1m", 120),
+      fetchBinanceKlinesWithMeta(reqSym, "1h", 220),
       db.select().from(botStateTable).limit(1),
     ]);
     const botRow = botRows[0] as any;
@@ -305,7 +306,8 @@ router.get("/binance/klines", async (req, res) => {
       Number(botRow?.leverage ?? 5),
       1.35,
       m1Res.bars,
-      Boolean(botRow?.m1LtfEnabled ?? false)
+      Boolean(botRow?.m1LtfEnabled ?? false),
+      h1Res.bars
     );
     return res.json({ ...live, resolvedSymbol: m5Res.resolvedSymbol, marketType: m5Res.marketType });
   } catch (err) {
